@@ -206,6 +206,37 @@ async def test_audit_distinguishes_supplied_source_from_missing_model_findings(t
     assert report["audit"]["reason"] == "provider_reply"
 
 
+async def test_audit_reports_unreviewed_batch_even_when_synthesis_succeeds(tmp_path):
+    loop = make_loop(tmp_path, [], max_context_bytes=12000)
+    loop.state["task"] = "Audit the codebase"
+    for i in range(7):
+        (tmp_path / f"repo/module{i}.py").write_text(f"# module {i}\n" * 500)
+
+    async def respond(prompt):
+        reply = final()
+        if "Inspect source batch 1." in prompt:
+            reply["summary"] = "Audit blocked. Please provide the source."
+        return json.dumps(reply)
+
+    loop.provider.send = respond
+    report = await loop.run()
+    assert report["audit"]["files_supplied"] == 7
+    assert report["audit"]["status"] == "partial"
+    assert report["audit"]["reason"] == "provider_reply"
+
+
+async def test_audit_last_turn_delivers_requested_tool_receipt(tmp_path):
+    loop = make_loop(
+        tmp_path, [call("extra", "read_file", path="config.txt"), final()], max_steps=2
+    )
+    loop.state["task"] = "Audit the codebase"
+    (tmp_path / "repo/module.py").write_text("# Main module\n")
+    (tmp_path / "repo/config.txt").write_text("specific evidence from the tool")
+    await loop.run()
+    assert "specific evidence from the tool" in loop.provider.prompts[-1]
+    assert '"id": "extra"' in loop.provider.prompts[-1]
+
+
 async def test_duplicate_id_with_different_payload_rejected(tmp_path):
     loop = make_loop(tmp_path, [call("a", "list_directory"), call("a", "git_status")])
     with pytest.raises(AgentStopped, match="different arguments"):

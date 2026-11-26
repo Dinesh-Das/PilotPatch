@@ -112,6 +112,7 @@ class AuditEvidence:
         self.redacted_paths = set()
         self.batch = []
         self.batch_count = 0
+        self.unreviewed_batches = 0
         self.notes = []
         self.summary_phase = False
         self.summary_retry = False
@@ -222,9 +223,11 @@ class AuditEvidence:
                 self.redacted_paths.add(entry["path"])
 
     def record(self, answer: FinalAnswer):
-        if not BLOCKED.search(answer.summary):
-            allowed = min(2000, self.budget // max(2, self.repo.config.max_steps))
-            self.notes.append(redact(answer.summary).encode()[:allowed].decode(errors="ignore"))
+        if not answer.summary.strip() or BLOCKED.search(answer.summary):
+            self.unreviewed_batches += 1
+            return
+        allowed = min(2000, self.budget // max(2, self.repo.config.max_steps))
+        self.notes.append(redact(answer.summary).encode()[:allowed].decode(errors="ignore"))
 
     def coverage(self, *, reason=None, include_paths=True):
         if reason is None:
@@ -236,6 +239,9 @@ class AuditEvidence:
                 reason = "unreadable_source"
             elif len(self.supplied) < len(self.paths):
                 reason = "step_limit"
+            elif self.unreviewed_batches and self.batch_count > 1:
+                # Single-batch synthesis receives the complete evidence again.
+                reason = "provider_reply"
         coverage = dict(
             status="partial" if reason else "complete",
             reason=reason,

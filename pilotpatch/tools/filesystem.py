@@ -50,6 +50,8 @@ class FileTools:
                 raise ValueError("File contains redacted credential patterns; edit it manually")
         if after is not None and len(after) > self.repo.config.max_file_bytes:
             raise ValueError("Proposed file exceeds the file size limit")
+        if before is not None and before == after:
+            return dict(path=name, applied=False, unchanged=True, sha256=sha256(before))
         diff = text_diff(name, before, after)
         if isinstance(self.repo, ReviewRepository):
             self.repo.stage(name, before, after)

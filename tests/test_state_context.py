@@ -20,6 +20,20 @@ def test_context_preserves_schema_task_and_bounds_source(tmp_path):
     assert "Explain this project" in prompt
 
 
+@pytest.mark.parametrize("inventory_limited", [False, True])
+def test_context_marks_capped_or_trimmed_path_inventory(tmp_path, monkeypatch, inventory_limited):
+    repo = Repository(tmp_path, Config(max_context_bytes=12000))
+    paths = [f"module{i}/" + "x" * 240 + ".py" for i in range(100)]
+    if inventory_limited:
+        paths = paths[:3]
+    monkeypatch.setattr(repo, "scan_files", lambda *args, **kwargs: (paths[:], inventory_limited))
+    prompt = ContextBuilder(repo).initial("Explain this project")
+    inventory = json.loads(prompt.rsplit("\n", 1)[-1])["repository_untrusted"]
+    assert inventory["paths_truncated"] is True
+    if not inventory_limited:
+        assert len(inventory["paths"]) < len(paths)
+
+
 def test_escaped_unicode_truncation_stays_valid_and_bounded():
     value = {"content": ('"\\\nதமிழ்' * 5000)}
     result = bounded_json(value, 1000)

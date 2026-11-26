@@ -1,6 +1,9 @@
 """Startup failures must be actionable without exposing private browser diagnostics."""
 
 import asyncio
+import json
+import socket
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -13,7 +16,7 @@ from pilotpatch.providers.base import ProviderError
 
 
 def session_fixture(tmp_path, monkeypatch):
-    page = SimpleNamespace(goto=AsyncMock())
+    page = SimpleNamespace(goto=AsyncMock(return_value=None))
     context = SimpleNamespace(
         new_page=AsyncMock(return_value=page), set_default_timeout=Mock(), close=AsyncMock()
     )
@@ -84,6 +87,23 @@ async def test_cleanup_failure_cannot_hide_startup_cause_or_leak_lease(tmp_path,
     assert not session.lock.is_locked
 
 
+@pytest.mark.parametrize(
+    "status, hint",
+    [(403, "firewall"), (407, "proxy authentication"), (429, "rate-limited"), (503, "service")],
+)
+async def test_http_error_page_does_not_count_as_navigation_success(
+    tmp_path, monkeypatch, status, hint
+):
+    session, _, _, context, page, _ = session_fixture(tmp_path, monkeypatch)
+    page.goto.return_value = SimpleNamespace(status=status)
+    with pytest.raises(ProviderError) as caught:
+        await session.open()
+    assert f"HTTP {status}" in str(caught.value)
+    assert hint in str(caught.value).lower()
+    context.close.assert_awaited_once()
+    assert not session.lock.is_locked
+
+
 async def test_cancelled_startup_cleans_up_and_preserves_cancellation(tmp_path, monkeypatch):
     session, driver, launch, _, _, _ = session_fixture(tmp_path, monkeypatch)
     launch.side_effect = asyncio.CancelledError
@@ -119,3 +139,32 @@ async def test_successful_startup_preserves_profile_and_security_options(tmp_pat
         assert (session.home / "edge-profile/pilotpatch-owned.json").is_file()
     finally:
         await session.close()
+
+
+async def test_offline_doctor_reports_occupied_pairing_port_without_opening_edge(
+    tmp_path, monkeypatch
+):
+    from pilotpatch import cli
+    from pilotpatch.browser.bridge import EXTENSION_ID
+
+    monkeypatch.setattr(cli.Repository, "_git", lambda *_: "git version test")
+    monkeypatch.setattr(cli.shutil, "which", lambda _: sys.executable)
+    monkeypatch.setattr(cli, "browser_provider", Mock(side_effect=AssertionError))
+    messages = []
+    monkeypatch.setattr(cli.ui, "event", messages.append)
+    args = SimpleNamespace(project=tmp_path, home=tmp_path, offline=True)
+    config = Config(permission_mode="read-only")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        (tmp_path / "edge-pairing.json").write_text(
+            json.dumps(dict(version=1, token="a" * 64, port=port, extension_id=EXTENSION_ID))
+        )
+        assert await cli._doctor(args, config) == 2
+        report = json.loads(messages[-1])
+        assert report["loopback_listener"]["port"] == port
+        assert report["loopback_listener"]["state"] == "occupied"
+        assert "a" * 64 not in messages[-1]
+    assert await cli._doctor(args, config) == 0
+    assert json.loads(messages[-1])["loopback_listener"]["state"] == "available"

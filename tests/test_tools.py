@@ -58,6 +58,38 @@ def test_inventory_honors_nested_negation_and_loads_each_ignore_file_once(tmp_pa
     assert len(parsed) == 2
 
 
+def test_subdirectory_listing_avoids_unrelated_inventory_and_honors_parent_ignores(
+    tmp_path, monkeypatch
+):
+    repo = tools(tmp_path).repo
+    for directory in ("a-unrelated", "src", "src/hidden"):
+        (repo.root / directory).mkdir()
+        (repo.root / directory / "project.py").write_text("# source")
+    (repo.root / ".gitignore").write_text("src/hidden/\n")
+    original_scan = repo.scan_files
+
+    def limited_scan(pattern="*", limit=2000, **kwargs):
+        return original_scan(pattern, min(limit, 2), **kwargs)
+
+    monkeypatch.setattr(repo, "scan_files", limited_scan)
+    assert repo.listing("src") == dict(path="src", entries=["project.py"], truncated=False)
+    assert repo.listing("src/hidden")["entries"] == []
+    assert repo.listing(".")["truncated"] is True
+    assert repo.search("missing")["truncated"] is True
+
+
+def test_draft_inventory_sees_additions_and_deletions(tmp_path):
+    fs = tools(tmp_path)
+    (fs.repo.root / "src").mkdir()
+    (fs.repo.root / "src/old.py").write_text("before")
+    draft = ReviewRepository(fs.repo)
+    draft.stage("src/old.py", b"before", None)
+    draft.stage("src/new.py", None, b"after")
+    assert draft.listing("src")["entries"] == ["new.py"]
+    assert draft.scan_files("*.py") == (["src/new.py"], False)
+    assert draft.search("after")["matches"][0]["path"] == "src/new.py"
+
+
 def test_line_ranges_preserve_private_key_redaction_and_byte_limit(tmp_path):
     fs = tools(tmp_path)
     target = fs.repo.root / "fixture.py"
@@ -143,6 +175,23 @@ def test_write_hash_prevents_lost_edits(tmp_path):
     with pytest.raises(ValueError):
         fs.write("a", "overwrite", None)
     assert (fs.repo.root / "a").read_text() == "user edit"
+
+
+@pytest.mark.parametrize("review,dry_run", [(False, False), (True, False), (False, True)])
+def test_identical_edit_does_not_report_a_change(tmp_path, review, dry_run):
+    def unexpected_approval(_):
+        pytest.fail("An identical edit should not require approval")
+
+    fs = tools(tmp_path, mode="approve", dry_run=dry_run, confirm=unexpected_approval)
+    (fs.repo.root / "a.py").write_bytes(b"value = 1\n")
+    if review:
+        fs.repo = ReviewRepository(fs.repo)
+    result = fs.replace("a.py", "value = 1", "value = 1")
+    assert result["unchanged"] is True
+    assert result["applied"] is False
+    assert not result.get("staged")
+    assert not result.get("dry_run")
+    assert not (tmp_path / "state" / "backups").exists()
 
 
 def test_no_overwrite_if_user_edits_during_approval(tmp_path):

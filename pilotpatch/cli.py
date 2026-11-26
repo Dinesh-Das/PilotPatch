@@ -17,8 +17,10 @@ from pilotpatch.agent.audit import audit_request
 from pilotpatch.agent.context import edit_request
 from pilotpatch.agent.loop import AgentLoop
 from pilotpatch.agent.state import SessionStore
-from pilotpatch.browser.bridge import pairing
+from pilotpatch.browser.bridge import DEFAULT_PORT, pairing
+from pilotpatch.browser.diagnostics import loopback_listener_status
 from pilotpatch.config import Config, default_home, load_config
+from pilotpatch.providers.base import ProviderError
 from pilotpatch.providers.existing_edge import CopilotExistingEdge
 from pilotpatch.providers.factory import browser_provider
 from pilotpatch.security.permissions import Permissions
@@ -452,6 +454,24 @@ async def _doctor(args, config):
     for name in ["playwright", "pydantic", "rich", "pathspec", "filelock", "PyYAML"]:
         results[name] = importlib.metadata.version(name)
     results["edge_found"] = _installed_edge() is not None or bool(shutil.which("msedge"))
+    if config.browser_connection == "existing-edge":
+        results["proxy_settings_source"] = "selected Edge profile and browser policy"
+        if config.proxy_server:
+            results["proxy_server_ignored"] = True
+        if args.offline:
+            try:
+                port = (
+                    pairing(args.home)["port"]
+                    if (args.home / "edge-pairing.json").exists()
+                    else DEFAULT_PORT
+                )
+                results["loopback_listener"] = loopback_listener_status(port)
+            except (OSError, ValueError, ProviderError):
+                results["loopback_listener"] = dict(state="pairing_unavailable")
+    else:
+        results["proxy_settings_source"] = (
+            "PilotPatch managed-edge configuration" if config.proxy_server else "Edge defaults"
+        )
     if not args.offline:
         session = browser_provider(args.home, config)
         try:
@@ -472,6 +492,7 @@ async def _doctor(args, config):
         and results["project_readable"]
         and (results["project_writable"] or config.permission_mode == "read-only")
         and results["edge_found"]
+        and results.get("loopback_listener", {}).get("state", "available") == "available"
         and "browser_error" not in results
         and (args.offline or results.get("chat_ready") is True)
         else 2

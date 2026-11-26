@@ -120,13 +120,6 @@ class AgentLoop:
         operator_declined = False
         try:
             while state["steps"] < self.config.max_steps:
-                if (
-                    audit
-                    and state["steps"] > 0
-                    and not audit.summary_phase
-                    and state["steps"] == self.config.max_steps - 1
-                ):
-                    prompt = audit.next_prompt(synthesis=True)
                 state["steps"] += 1
                 state["status"] = "awaiting_response"
                 state["messages"].append(dict(role="user", content=prompt))
@@ -194,7 +187,7 @@ class AgentLoop:
                                 synthesis=state["steps"] == self.config.max_steps - 1
                             )
                             continue
-                        if BLOCKED.search(action.summary):
+                        if not action.summary.strip() or BLOCKED.search(action.summary):
                             if state["steps"] < self.config.max_steps and not audit.summary_retry:
                                 audit.summary_retry = True
                                 prompt = audit.prompt(

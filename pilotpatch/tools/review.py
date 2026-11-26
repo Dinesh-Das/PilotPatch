@@ -126,10 +126,14 @@ class ReviewRepository(Repository):
             return io.BytesIO(self.raw(name))
         return super().open_text_bytes(name)
 
-    def files(self, pattern: str = "*", limit: int = 2000) -> list[str]:
+    def scan_files(
+        self, pattern: str = "*", limit: int = 2000, *, directory: str = "."
+    ) -> tuple[list[str], bool]:
+        base = self.guard.resolve(directory, directory=True)
+        original, limited = super().scan_files(pattern, limit, directory=directory)
         result = [
             name
-            for name in super().files(pattern, limit)
+            for name in original
             if (change := self.changes.get(self.root / name)) is None or change.after is not None
         ]
         known = {self.root / name for name in result}
@@ -137,13 +141,15 @@ class ReviewRepository(Repository):
             if (
                 change.after is not None
                 and path not in known
+                and path != base
+                and path.is_relative_to(base)
                 and (
                     fnmatch.fnmatchcase(change.name, pattern)
                     or PurePosixPath(change.name).match(pattern)
                 )
             ):
                 result.append(change.name)
-        return result[:limit]
+        return result[:limit], limited or len(result) > limit
 
     def git_diff(self, name: str | None = None) -> dict:
         if not self.changes:

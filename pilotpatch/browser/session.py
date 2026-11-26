@@ -4,7 +4,7 @@ from pathlib import Path
 from filelock import FileLock, Timeout
 from playwright.async_api import async_playwright
 
-from pilotpatch.browser.diagnostics import startup_failure
+from pilotpatch.browser.diagnostics import http_navigation_error, startup_failure
 from pilotpatch.config import Config
 from pilotpatch.providers.base import ProviderError
 from pilotpatch.security.storage import atomic_json, private_directory
@@ -53,7 +53,11 @@ class EdgeSession:
             stage = "creating the Copilot tab"
             self.page = await self.context.new_page()
             stage = "opening the Copilot page"
-            await self.page.goto(COPILOT_CHAT_URL, wait_until="domcontentloaded", timeout=45000)
+            response = await self.page.goto(
+                COPILOT_CHAT_URL, wait_until="domcontentloaded", timeout=45000
+            )
+            if response is not None and response.status >= 400:
+                raise ProviderError(http_navigation_error(response.status))
             return self.page
         except (Exception, asyncio.CancelledError) as exc:
             cleanup_failed = False

@@ -49,7 +49,12 @@ class Repository:
     def files(self, pattern: str = "*", limit: int = 2000) -> list[str]:
         return self.scan_files(pattern, limit)[0]
 
-    def scan_files(self, pattern: str = "*", limit: int = 2000) -> tuple[list[str], bool]:
+    def scan_files(
+        self, pattern: str = "*", limit: int = 2000, *, directory: str = "."
+    ) -> tuple[list[str], bool]:
+        scan_root = self.guard.resolve(directory, directory=True)
+        if not scan_root.exists():
+            return [], False
         result = []
         visited = 0
         deadline = time.monotonic() + 10
@@ -60,30 +65,39 @@ class Repository:
             nonlocal limited
             limited = True
 
-        for directory, dirs, files in os.walk(self.root, followlinks=False, onerror=unreadable):
+        def allowed(base: Path, name: str, is_dir: bool, specs) -> bool:
+            path = base / name
+            relative = path.relative_to(self.root).as_posix()
+            if name.lower() in EXCLUDED or sensitive(relative):
+                return False
+            try:
+                self.guard.resolve(relative, directory=is_dir)
+            except SafetyError:
+                return False
+            except OSError as exc:
+                unreadable(exc)
+                return False
+            for parent, spec in reversed(specs):
+                decision = spec.check_file(
+                    path.relative_to(parent).as_posix() + ("/" if is_dir else "")
+                ).include
+                if decision is not None:
+                    return not decision
+            return True
+
+        # A scoped scan must still honor ignored ancestors that a root walk would prune.
+        parent = self.root
+        for part in scan_root.relative_to(self.root).parts:
+            if not allowed(parent, part, True, self._ignore_specs(parent, ignore_cache)):
+                return [], limited
+            parent /= part
+
+        for current, dirs, files in os.walk(scan_root, followlinks=False, onerror=unreadable):
             if time.monotonic() > deadline:
                 return result, True
-            base = Path(directory)
+            base = Path(current)
             specs = self._ignore_specs(base, ignore_cache)
-
-            def allowed(name: str, is_dir: bool, base=base, specs=specs) -> bool:
-                path = base / name
-                relative = path.relative_to(self.root).as_posix()
-                if name.lower() in EXCLUDED or sensitive(relative) or path.is_symlink():
-                    return False
-                try:
-                    self.guard.resolve(relative, directory=is_dir)
-                except SafetyError:
-                    return False
-                for parent, spec in reversed(specs):
-                    decision = spec.check_file(
-                        path.relative_to(parent).as_posix() + ("/" if is_dir else "")
-                    ).include
-                    if decision is not None:
-                        return not decision
-                return True
-
-            dirs[:] = sorted(d for d in dirs if allowed(d, True))
+            dirs[:] = sorted(d for d in dirs if allowed(base, d, True, specs))
             for name in sorted(files):
                 visited += 1
                 if visited > 50000 or time.monotonic() > deadline:
@@ -91,7 +105,7 @@ class Repository:
                 relative = (base / name).relative_to(self.root).as_posix()
                 if (
                     fnmatch.fnmatchcase(relative, pattern) or Path(relative).match(pattern)
-                ) and allowed(name, False):
+                ) and allowed(base, name, False, specs):
                     if len(result) >= limit:
                         return result, True
                     result.append(relative)
@@ -165,29 +179,34 @@ class Repository:
     def listing(self, name: str = ".") -> dict:
         directory = self.guard.resolve(name, directory=True)
         prefix = "" if name == "." else directory.relative_to(self.root).as_posix() + "/"
+        paths, limited = self.scan_files(directory=name)
         entries = set()
-        for file in self.files():
-            if file.startswith(prefix):
-                suffix = file[len(prefix) :]
-                first, separator, _ = suffix.partition("/")
-                entries.add(first + ("/" if separator else ""))
-        return dict(path=name, entries=sorted(entries)[:500], truncated=len(entries) > 500)
+        for file in paths:
+            first, separator, _ = file[len(prefix) :].partition("/")
+            entries.add(first + ("/" if separator else ""))
+        return dict(
+            path=name, entries=sorted(entries)[:500], truncated=limited or len(entries) > 500
+        )
 
     def search(self, query: str, pattern: str = "*") -> dict:
         if not query or len(query) > 500:
             raise ValueError("Search query must contain 1 to 500 characters")
         matches = []
-        for file in self.files(pattern):
+        files, limited = self.scan_files(pattern)
+        query = query.casefold()
+        skipped = 0
+        for file in files:
             try:
                 content = self.read(file)["content"]
-            except (OSError, ValueError, UnicodeError):
+            except (OSError, ValueError):
+                skipped += 1
                 continue
             for line, text in enumerate(content.splitlines(), 1):
-                if query.casefold() in text.casefold():
+                if query in text.casefold():
                     matches.append(dict(path=file, line=line, text=text[:1000]))
                     if len(matches) >= 100:
-                        return dict(matches=matches, truncated=True)
-        return dict(matches=matches, truncated=False)
+                        return dict(matches=matches, truncated=True, files_skipped=skipped)
+        return dict(matches=matches, truncated=limited or skipped > 0, files_skipped=skipped)
 
     def _git_bytes(self, arguments: list[str], *, input_data: bytes | None = None) -> bytes:
         executable = shutil.which("git")

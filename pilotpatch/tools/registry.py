@@ -129,8 +129,8 @@ class ToolRegistry:
                 case "read_file_range":
                     result = repo.read_range(path, args["start"], args["end"])
                 case "search_files":
-                    names = repo.files(args["pattern"])
-                    result = dict(paths=names, truncated=len(names) >= 2000)
+                    names, limited = repo.scan_files(args["pattern"])
+                    result = dict(paths=names, truncated=limited)
                 case "search_content":
                     result = repo.search(args["query"], args["pattern"])
                 case "git_status":
