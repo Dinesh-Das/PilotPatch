@@ -288,4 +288,5 @@ async def test_actual_test_failure_then_repair(tmp_path):
     )
     report = await loop.run()
     assert [c["exit_code"] for c in report["checks"]] == [1, 0]
+    assert [c["current"] for c in report["checks"]] == [False, True]
     assert "ModuleNotFoundError" in loop.provider.prompts[1]

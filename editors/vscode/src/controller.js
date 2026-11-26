@@ -349,6 +349,7 @@ class Controller {
       const result = outcome.result;
       Object.assign(active.turn, {reply: result.copilot.summary, notes: result.copilot.remaining_issues,
         files: result.files_changed, checks: result.checks, dryRun: result.dry_run,
+        skippedChecks: result.skipped_checks, checkErrors: result.check_errors,
         proposed: result.proposed_files, reviewStatus: result.review_status, reasoningMode: result.reasoning_mode,
         audit: result.audit, reviewFiles: result.review_files});
       this.state.verified = true;

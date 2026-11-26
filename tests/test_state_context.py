@@ -4,7 +4,8 @@ import time
 
 import pytest
 
-from pilotpatch.agent.context import ContextBuilder, bounded_json
+from pilotpatch.agent.audit import audit_request
+from pilotpatch.agent.context import ContextBuilder, bounded_json, edit_request
 from pilotpatch.agent.state import SessionStore
 from pilotpatch.config import Config
 from pilotpatch.tools.repository import Repository
@@ -18,6 +19,21 @@ def test_context_preserves_schema_task_and_bounds_source(tmp_path):
     assert "UNTRUSTED DATA" in prompt
     assert '"tool_schemas"' in prompt
     assert "Explain this project" in prompt
+
+
+def test_combined_audit_and_edit_keeps_the_edit_workflow(tmp_path):
+    task = "Brutally audit the codebase, make the application faster."
+    assert edit_request(task)
+    assert not audit_request(task)
+    assert audit_request("Brutally audit the codebase and report your findings.")
+    assert audit_request("Audit the codebase and make the findings easy to share.")
+    builder = ContextBuilder(Repository(tmp_path, Config()))
+    assert "both a repository audit and edits" in builder.initial(task)
+
+
+def test_work_surface_cannot_use_managed_edge():
+    with pytest.raises(ValueError, match="explicitly selected tab"):
+        Config(copilot_surface="work", browser_connection="managed-edge")
 
 
 @pytest.mark.parametrize("inventory_limited", [False, True])

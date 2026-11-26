@@ -144,6 +144,37 @@ async def test_existing_tab_round_trip_and_multiple_turns(connected_edge):
 
 
 @pytest.mark.browser
+async def test_work_surface_requires_the_work_tab_and_uses_its_visible_chat(connected_edge):
+    provider, page, _ = connected_edge
+    provider.config.copilot_surface = "work"
+    assert (await provider.status())["state"] == "wrong_copilot_surface"
+    with pytest.raises(ProviderError, match="copilot.cloud.microsoft"):
+        await provider.send("Never send to the personal tab")
+    assert await page.evaluate("window.sentCount") == 0
+    await page.route(
+        "https://copilot.cloud.microsoft/**",
+        lambda route: route.fulfill(body=MODERN_FIXTURE, content_type="text/html"),
+    )
+    await page.goto("https://copilot.cloud.microsoft/")
+    assert (await provider.status())["environment"] == "copilot.cloud.microsoft"
+    assert await provider.send("Office fixture request") == "Complete modern reply 1."
+
+
+@pytest.mark.browser
+async def test_continuation_refuses_a_chat_changed_between_turns(connected_edge):
+    provider, page, _ = connected_edge
+    assert await provider.send("First fixture request") == "Complete fixture answer"
+    await page.evaluate("""() => {
+      const other = document.createElement('div'); other.dataset.content = 'user-message';
+      other.textContent = 'A manual message between agent turns'; document.body.append(other);
+    }""")
+    with pytest.raises(ProviderError, match="conversation changed"):
+        await provider.send("Private continuation context")
+    assert await page.locator("textarea").input_value() == ""
+    assert await page.evaluate("window.sentCount") == 1
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize("has_deeper", [True, False])
 async def test_existing_tab_uses_the_best_offered_reasoning_before_submit(
     connected_edge, has_deeper
@@ -328,6 +359,8 @@ async def test_toolbar_popup_pairs_and_never_switches_tabs_on_its_own(connected_
         assert await evaluate(
             "document.querySelector('#tab-help').textContent.includes('Last successful test')"
         )
+        await page.evaluate("history.pushState(null, '', '/different-chat')")
+        await wait_for("document.querySelector('#status').textContent === 'Copilot tab selected'")
         await evaluate("document.querySelector('#connect').click()")
         assert await worker.evaluate(tab_count) == tabs_before_popup
         await wait_for("!document.querySelector('#disconnect').hidden")

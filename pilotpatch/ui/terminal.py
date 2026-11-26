@@ -17,11 +17,10 @@ def preview(diff: str):
     console.print(Syntax(diff, "diff", word_wrap=True))
 
 
-def banner(project):
+def banner(project, destination):
     console.print(
         Panel(
-            f"Project: {project}\nProvider: Microsoft Copilot Web\n"
-            "Destination: https://copilot.microsoft.com/",
+            Text(f"Project: {project}\nDestination: {destination}"),
             title="PilotPatch",
             border_style="cyan",
         )
@@ -55,6 +54,8 @@ def report(result: dict):
         console.print("Verification: no commands were executed.")
     for check in result["checks"]:
         status = "TIMEOUT" if check["timed_out"] else f"exit {check['exit_code']}"
+        if check.get("current") is False:
+            status += ", before later edits"
         console.print(f"Verification ({status}): {check['argv']}", markup=False)
     for issue in result["copilot"]["remaining_issues"]:
         console.print(f"Remaining: {issue}", markup=False)

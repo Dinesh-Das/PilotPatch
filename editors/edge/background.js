@@ -1,7 +1,7 @@
 /* Only this trusted extension context holds the pairing token. No page-origin relay. */
 "use strict";
 importScripts("connection.js");
-const driverVersion = 4;
+const driverVersion = 5;
 const connectAlarm = "pilotpatch-connect";
 let running = false;
 let wakeRequested = false;
@@ -37,12 +37,14 @@ async function post(pair, auth, path, body) {
 async function operate(tabId, command, selected, authorizeCommit) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) throw new Error("selected_tab_closed");
-  if (!PilotPatchConnection.isCopilot(tab.url)) {
+  const surface = PilotPatchConnection.surface(tab.url);
+  if (!surface || surface !== command.payload?.surface) {
     if (command.action === "status") return {
-      authenticated: false, chat_ready: false, state: "manual_authentication_required",
+      authenticated: false, chat_ready: false,
+      state: surface ? "wrong_copilot_surface" : "manual_authentication_required",
       composer_count: 0, account_control_count: 0, account: "unavailable"
     };
-    throw new Error("selected_tab_left_copilot");
+    throw new Error(surface ? "wrong_copilot_surface" : "selected_tab_left_copilot");
   }
   // Packaged code in an isolated world; never execute strings supplied by the CLI/page.
   const injected = await chrome.scripting.executeScript({
@@ -50,14 +52,15 @@ async function operate(tabId, command, selected, authorizeCommit) {
   });
   const documentId = injected.find(frame => frame.frameId === 0)?.documentId;
   if (!documentId) throw new Error("selected_document_missing");
+  const origin = new URL(tab.url).origin;
   const send = (phase, item = command) => chrome.tabs.sendMessage(tabId,
-    {type: `pilotpatch-command-v${driverVersion}`, command: item, phase}, {documentId});
+    {type: `pilotpatch-command-v${driverVersion}`, command: {...item, origin}, phase}, {documentId});
   await selected(); // Injection itself can outlive revocation; do not even prepare afterward.
   if (command.action === "submit") {
     // Mode selection can wait for the page to render. Recheck the tab lease before
     // putting source text in the composer, and keep the text out of the mode request.
-    const {selectors, nonce} = command.payload;
-    const mode = await send("mode", {...command, payload: {selectors, nonce}});
+    const {selectors, nonce, previous_nonce} = command.payload;
+    const mode = await send("mode", {...command, payload: {selectors, nonce, surface, previous_nonce}});
     if (mode?.failure) throw new Error(mode.failure);
     await selected();
   }
@@ -73,6 +76,9 @@ async function operate(tabId, command, selected, authorizeCommit) {
     result = await send("commit");
   }
   if (result?.failure) throw new Error(result.failure);
+  if (command.action === "record_probe" && result?.recorded === true) {
+    return {...result, pageKey: await PilotPatchConnection.pageKey(tab.url)};
+  }
   return result;
 }
 
@@ -125,7 +131,11 @@ async function pump() {
       try {
         await selected();
         if (command.action === "record_probe") {
-          await chrome.storage.session.set({verifiedProbe: {selection, at: Date.now()}});
+          const receipt = await operate(tabId, command, selected);
+          if (receipt?.recorded !== true) throw new Error("turn_lost");
+          await chrome.storage.session.set({verifiedProbe: {
+            selection, pageKey: receipt.pageKey, at: Date.now()
+          }});
           result = {result: {recorded: true}};
         } else {
           result = {result: await operate(tabId, command, selected, async () => {
@@ -136,7 +146,8 @@ async function pump() {
       } catch (error) {
         const codes = new Set(["composer_has_draft", "send_control_not_unique", "send_disabled",
           "unsent_draft_cleared",
-          "turn_lost", "not_ready", "selected_tab_left_copilot", "selected_tab_closed"]);
+          "turn_lost", "chat_changed", "wrong_copilot_surface", "not_ready",
+          "selected_tab_left_copilot", "selected_tab_closed"]);
         result = {error: codes.has(error.message) ? error.message : "selected_tab_action_failed"};
       }
       // A failed result delivery is never retried, especially after submit.

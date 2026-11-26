@@ -2,6 +2,7 @@ import json
 import re
 from pathlib import PurePosixPath
 
+from pilotpatch.agent.audit import audit_edits_requested
 from pilotpatch.agent.protocol import MESSAGE_ADAPTER
 from pilotpatch.security.redaction import redact, redact_value
 from pilotpatch.tools.registry import tool_schemas
@@ -24,6 +25,9 @@ replace_in_file requires old_text to match exactly once. Never edit redacted mat
 apply_patch accepts strict single-file --- a/path +++ b/path unified diffs; split multi-file edits.
 run_tests uses an operator-configured test name.
 run_command takes an argv array, never a shell string.
+For bug fixes, reproduce the failure with an approved check when possible, make a focused edit,
+and repeat the check. Use its result to guide corrections. Preserve test expectations unless
+the requested behavior changes them.
 Denied tools and dry-run actions did NOT execute. Never claim that proposed changes were applied.
 Never claim tests passed unless real successful command results were supplied.
 Report unresolved issues.
@@ -42,15 +46,16 @@ relative file paths and code there; the editor displays this as your reply.
 """
 REVIEW_POLICY = """File edit tools create a coherent draft for review. Subsequent reads see it.
 Complete the changes with edit tool calls and summarize them as proposed. PilotPatch handles
-approval and applies the draft. Commands cannot run against the draft; suggest verification
-commands in the answer. If the user requested a specific command with no file changes, it can
-still run through the normal command approval.
+approval and applies the draft. Use run_tests with a configured name to queue verification after
+the full draft is approved and applied. Queued checks have no result yet. If no configured check
+fits, list a verification command in your answer. A standalone command with no file changes can
+run through the normal command approval.
 """
 
 
 def edit_request(task: str) -> bool:
     """Recognize common edit requests for premature-final recovery only."""
-    return bool(
+    return audit_edits_requested(task) or bool(
         re.match(
             r"\s*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
             r"(?:make|polish|enhance|implement|redesign|refactor|fix|update|improve|"
@@ -141,7 +146,7 @@ class ContextBuilder:
                 continue
         envelope = dict(
             user_task=task,
-            destination="https://copilot.microsoft.com/",
+            destination=self.repo.config.copilot_destination,
             project_types=types,
             repository_untrusted=dict(
                 paths=files, paths_truncated=paths_truncated, selected=selected
@@ -157,6 +162,12 @@ class ContextBuilder:
             envelope["conversation_untrusted"] = conversation.copy()
         if self.review:
             policy += REVIEW_POLICY
+        if audit_edits_requested(task):
+            policy += (
+                "The user asked for both a repository audit and edits. Map the relevant code "
+                "and tests before changing files. Ground findings in repository evidence, "
+                "address the highest-impact issues you can verify and report remaining gaps.\n"
+            )
         if reminder:
             policy += reminder + "\n"
         budget = self.repo.config.max_context_bytes - len(policy.encode()) - 100 - reserve_bytes

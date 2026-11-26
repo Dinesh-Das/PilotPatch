@@ -106,18 +106,18 @@ class ToolRegistry:
         self.files = files
         self.commands = commands
         self.preparing_edits = preparing_edits
+        self.deferred_tests: dict[str, ToolCall] = {}
 
-    async def execute(self, action: ToolCall) -> dict[str, Any]:
+    async def execute(self, action: ToolCall, *, after_review=False) -> dict[str, Any]:
         try:
             args = ARGUMENTS[action.tool].model_validate(action.arguments).model_dump()
             repo, fs = self.files.repo, self.files
             path = args.get("path")
-            if action.tool in {"run_command", "run_tests"} and (
-                self.preparing_edits or getattr(repo, "changes", None)
-            ):
+            reviewing = self.preparing_edits or bool(getattr(repo, "changes", None))
+            if action.tool == "run_command" and reviewing:
                 raise PermissionError(
                     "Commands cannot check proposed changes before they are applied. "
-                    "Finish the draft and list the verification command in your reply."
+                    "Use run_tests with an operator-configured test name to verify after review."
                 )
             match action.tool:
                 case "list_directory":
@@ -150,12 +150,17 @@ class ToolRegistry:
                 case "run_command":
                     result = await self.commands.run(args["argv"], args["cwd"])
                 case "run_tests":
-                    argv = repo.config.test_commands.get(args["name"])
+                    name = args["name"]
+                    argv = repo.config.test_commands.get(name)
                     if not argv:
                         raise ValueError(
                             "Unknown test name; configure test_commands or request run_command"
                         )
-                    result = await self.commands.run(argv, test_name=args["name"])
+                    if reviewing and not after_review and not fs.dry_run:
+                        self.deferred_tests.setdefault(name, action)
+                        result = dict(name=name, queued=True, executed=False)
+                    else:
+                        result = await self.commands.run(argv, test_name=name)
                 case _:
                     raise ValueError("Unsupported tool")
             return dict(

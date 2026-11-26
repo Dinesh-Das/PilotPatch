@@ -24,7 +24,7 @@ from pilotpatch.providers.base import ProviderError
 from pilotpatch.security.storage import atomic_json, private_directory
 
 EXTENSION_ID = "jhmhehhjehmldcehodmlbopiajhcghki"
-DRIVER_VERSION = 4
+DRIVER_VERSION = 5
 DEFAULT_PORT = 57423
 MAX_BODY = 12_000_000
 
@@ -224,6 +224,10 @@ class Bridge:
                     "unsent_draft_cleared": "Copilot was not ready to send. PilotPatch cleared "
                     "the unsent text it had prepared.",
                     "turn_lost": "The Copilot page changed during this turn; outcome is unknown.",
+                    "chat_changed": "The Copilot conversation changed between PilotPatch turns. "
+                    "Keep the selected chat dedicated to this task.",
+                    "wrong_copilot_surface": "The selected tab does not match the configured "
+                    "copilot_surface.",
                     "not_ready": "Copilot is signed out, busy or unavailable. "
                     "Check the selected tab.",
                     "selected_tab_left_copilot": "The selected tab has left Copilot.",

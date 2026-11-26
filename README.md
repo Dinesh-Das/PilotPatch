@@ -27,6 +27,8 @@ From the PilotPatch folder in PowerShell:
 PilotPatch chooses **Think Deeper** when Copilot offers it and prefers **Auto** when
 it is unavailable. With **Review and apply** selected, PilotPatch gathers relevant
 source and prepares per-file diffs before asking for approval.
+When Copilot requests a configured check, PilotPatch runs it after the full draft
+is applied and shows the exit status and any failure output in the panel.
 
 Ask **“Audit the codebase and suggest improvements”** for a read-only review.
 After source sharing is approved, PilotPatch sends eligible source, tests and
@@ -56,6 +58,10 @@ and copy the folder path.
 ## Account and data destination
 
 Use an authorized Microsoft Copilot Web account in your current Edge profile.
+For a work account or a Copilot Studio agent published to Microsoft Copilot, set
+`copilot_surface: work` in the operator configuration and select the intended chat
+at `https://copilot.cloud.microsoft/`. Confirm the account and agent in Edge.
+The personal and work destinations each require a matching tab.
 The Edge popup highlights the only open Copilot tab and asks you to confirm it.
 When several Copilot tabs are open, choose the intended one. Confirm the tab again
 after restarting Edge. Keep it open with an empty message box while a task runs.
@@ -74,6 +80,9 @@ Copilot and GitHub Copilot are distinct services.
 
 See the office Windows audit for the confirmed setup failures and the checks that
 require your managed device and account. [Office Windows audit](docs/audit-2026-11-26.md)
+
+See the coding and office readiness audit for findings and comparison criteria.
+[Coding and office readiness audit](docs/audit-coding-office.md)
 ## PowerShell coding workflow
 
 ```powershell
@@ -135,7 +144,7 @@ Copilot can request `run_tests` with `{"name":"unit"}`. The configured test comm
 is preauthorized. Other commands prompt unless the entire argv matches an allowed
 entry. Tests execute arbitrary repository code with your OS user permissions: this
 approval boundary is not an OS sandbox. Python, Node/npm, Java/Maven/Gradle, .NET and
-other tools work through approved argument vectors. Freeform model text and shell
+other tools work through approved argument vectors with standard input closed. Freeform model text and shell
 strings are never executed. Batch arguments containing shell metacharacters are rejected.
 
 | Command | Purpose |
@@ -151,6 +160,7 @@ strings are never executed. Batch arguments containing shell metacharacters are 
 | `doctor [--offline]` | Dependencies/Git/Edge/project permissions and browser connectivity |
 
 Options work before/after commands. `--home` selects private state outside the project.
+`--copilot-surface work` selects the work destination for one CLI invocation.
 Exit codes: 0 success, 1 error/denial, 2 failed status/doctor check, 130 cancellation.
 In existing-edge mode, logout removes local pairing only. Disconnect in the extension
 too. Microsoft account logout/revocation remains manual. Explicit managed-edge logout

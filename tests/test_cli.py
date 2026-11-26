@@ -101,6 +101,9 @@ class FixtureCopilot:
         elif '"staged": true' in text and '"id": "write2"' in text:
             message = dict(type='tool_call', id='write3', tool='write_file',
                            arguments=dict(path='details.txt', content='Details\\n'))
+        elif '"staged": true' in text and '"id": "write3"' in text:
+            message = dict(type='tool_call', id='verify', tool='run_tests',
+                           arguments=dict(name='unit'))
         else:
             message = dict(type='final', summary='Here is what happened.', tests='',
                            files_changed=['answer.py'], remaining_issues=[])
@@ -119,6 +122,17 @@ cli.main()
     project = tmp_path / "project"
     project.mkdir()
     home = tmp_path / "private"
+    home.mkdir()
+    (home / "config.yaml").write_text(
+        json.dumps(
+            {
+                "test_commands": {
+                    "unit": [sys.executable, "-c", "from answer import answer; assert answer == 43"]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     child = await asyncio.create_subprocess_exec(
         sys.executable,
         "-B",
@@ -143,6 +157,8 @@ cli.main()
             event = json.loads(line)
             if event["type"] == kind:
                 return event
+            if event["type"] == "error":
+                pytest.fail(event["message"])
         pytest.fail(f"Chat pipe closed before event {kind}")
 
     async def send(value):
@@ -206,6 +222,7 @@ cli.main()
                 answer = await read("reply")
                 assert answer["result"]["files_changed"] == ["answer.py"]
                 assert answer["result"]["review_status"] == "partially_applied"
+                assert answer["result"]["checks"] == []
                 assert not (project / "details.txt").exists()
             elif decision == "partial-error":
                 await send(dict(id=edit["id"], approved=True))
@@ -220,6 +237,12 @@ cli.main()
                 assert answer["result"]["review_status"] == (
                     "applied" if decision == "approve-edit" else "discarded"
                 )
+                checks = answer["result"]["checks"]
+                if decision == "approve-edit":
+                    assert len(checks) == 1 and checks[0]["exit_code"] == 0
+                    assert checks[0]["current"] is True
+                else:
+                    assert checks == []
         assert await asyncio.wait_for(child.wait(), timeout=10) == {
             "stop": 130,
             "stale": 1,

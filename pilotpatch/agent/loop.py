@@ -43,10 +43,16 @@ class AgentLoop:
 
     def finish(self, answer: FinalAnswer, **details) -> dict:
         state = self.state
+        checks = [
+            dict(check, current=check.get("change_count") == len(state["changes"]))
+            if "change_count" in check
+            else check
+            for check in state["checks"]
+        ]
         report = dict(
             copilot=redact_value(answer.model_dump()),
             files_changed=list(dict.fromkeys(state["changes"])),
-            checks=state["checks"],
+            checks=checks,
             dry_run=state["dry_run"],
             reasoning_mode=getattr(self.provider, "reasoning_mode", None),
             verification="Commands actually executed are listed under checks; "
@@ -57,6 +63,44 @@ class AgentLoop:
         self.store.save(state)
         self.store.audit(state, "completed", steps=state["steps"])
         return report
+
+    def _record_check(self, result: dict, **details):
+        check = {
+            key: result.get(key) for key in ("argv", "cwd", "exit_code", "timed_out", "truncated")
+        }
+        self.state["checks"].append(
+            redact_value(dict(check, change_count=len(self.state["changes"]), **details))
+        )
+
+    async def _verify_review(self, review: dict):
+        tests = self.registry.deferred_tests
+        if review.get("review_status") != "applied":
+            if tests:
+                review["skipped_checks"] = list(tests)
+            return
+        state = self.state
+        for name, action in tests.items():
+            state["pending"] = dict(id=action.id, tool=action.tool, fingerprint=fingerprint(action))
+            state["status"] = "awaiting_action"
+            self.store.save(state)
+            self.store.audit(state, "tool_started", id=action.id, tool=action.tool)
+            self.event(f"Running {name} against the applied changes…")
+            result = await self.registry.execute(action, after_review=True)
+            if result["success"]:
+                actual = result["result"]
+                if actual.get("executed"):
+                    failed = actual["exit_code"] != 0 or actual["timed_out"]
+                    self._record_check(
+                        actual, name=name, output=actual["output"][:3000] if failed else ""
+                    )
+            else:
+                review.setdefault("check_errors", []).append(dict(name=name, **result["error"]))
+            state["receipts"][action.id]["result"] = redact_value(result)
+            state["pending"] = None
+            self.store.audit(
+                state, "tool_finished", id=action.id, tool=action.tool, success=result["success"]
+            )
+            self.store.save(state)
 
     async def run(
         self,
@@ -113,7 +157,7 @@ class AgentLoop:
         corrections = 0
         edit_retries = 0
         editing = (
-            conversation is not None
+            not resume
             and edit_request(state["task"])
             and (self.config.permission_mode != "read-only" or state["dry_run"])
         )
@@ -233,8 +277,10 @@ class AgentLoop:
                             )
                         continue
                     review = await self.review(action.summary) if self.review else {}
-                    if self.review and editing and not review:
-                        review["review_status"] = "no_draft"
+                    if self.review:
+                        if editing and not review:
+                            review["review_status"] = "no_draft"
+                        await self._verify_review(review)
                     return self.finish(action, **review)
                 key = fingerprint(action)
                 prior = state["receipts"].get(action.id)
@@ -281,12 +327,7 @@ class AgentLoop:
                             if actual.get("destination"):
                                 state["changes"].append(actual["destination"])
                         if action.tool in {"run_tests", "run_command"} and actual.get("executed"):
-                            state["checks"].append(
-                                {
-                                    k: actual.get(k)
-                                    for k in ("argv", "cwd", "exit_code", "timed_out", "truncated")
-                                }
-                            )
+                            self._record_check(actual)
                     self.store.audit(
                         state,
                         "tool_finished",

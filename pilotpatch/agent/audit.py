@@ -54,20 +54,30 @@ BLOCKED = re.compile(
 )
 
 
+AUDIT_REQUEST = re.compile(
+    r"\s*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
+    r"(?:(?:do|run|conduct|perform)\s+(?:(?:an?|the)\s+)?"
+    r"(?:(?:deep|full|thorough|comprehensive|codebase|code)\s+)*)?"
+    r"(?:(?:deep|deeply|thoroughly|brutally)\s+)?"
+    r"(?:(?:audit|review)\s+(?:(?:the|this|my|our)\s+)?(?:entire\s+)?"
+    r"(?:codebase|repository|repo|project)\b|audit\s*[.!]?\s*$)",
+    re.I,
+)
+AUDIT_EDITS = re.compile(
+    r"(?:\band\b|\bthen\b|[,;.!])\s+(?:please\s+)?"
+    r"(?:fix|apply|implement|edit|rewrite|refactor|improve|make\s+(?:it|"
+    r"(?:the|this)\s+(?:app(?:lication)?|code(?:base)?|project|repo(?:sitory)?|ui)))\b",
+    re.I,
+)
+
+
+def audit_edits_requested(task: str) -> bool:
+    request = AUDIT_REQUEST.match(task)
+    return bool(request and AUDIT_EDITS.search(task, request.end()))
+
+
 def audit_request(task: str) -> bool:
-    request = re.match(
-        r"\s*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
-        r"(?:(?:do|run|conduct|perform)\s+(?:(?:an?|the)\s+)?"
-        r"(?:(?:deep|full|thorough|comprehensive|codebase|code)\s+)*)?"
-        r"(?:(?:deep|deeply|thoroughly)\s+)?"
-        r"(?:(?:audit|review)\s+(?:(?:the|this|my|our)\s+)?(?:entire\s+)?"
-        r"(?:codebase|repository|repo|project)\b|audit\s*[.!]?\s*$)",
-        task,
-        re.I,
-    )
-    # Keep explicit implementation requests on the normal edit workflow.
-    effects = re.search(r"\b(?:and|then)\s+(?:fix|apply|implement|edit|rewrite)\b", task, re.I)
-    return bool(request and not effects)
+    return bool(AUDIT_REQUEST.match(task) and not audit_edits_requested(task))
 
 
 def compact(value) -> str:

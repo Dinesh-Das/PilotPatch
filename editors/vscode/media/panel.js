@@ -219,7 +219,8 @@
         applied: 'Changes applied', partially_applied: 'Selected changes applied',
         no_draft: 'No changes drafted'}[turn.reviewStatus];
       if (reviewStatus) add(row, 'p', reviewStatus, 'review-status');
-      if (turn.files?.length || turn.proposed?.length || turn.checks?.length || turn.notes?.length || turn.previews?.length || turn.dryRun) {
+      if (turn.files?.length || turn.proposed?.length || turn.checks?.length || turn.skippedChecks?.length ||
+          turn.checkErrors?.length || turn.notes?.length || turn.previews?.length || turn.dryRun) {
         const details = add(row, 'details', '');
         if (turn.error && turn.files?.length) details.open = true;
         add(details, 'summary', turn.dryRun ? 'Preview and details' : 'Changes and details');
@@ -236,7 +237,15 @@
         if (turn.reviewFiles) renderReviewFiles(add(details, 'div', '', 'preview-files'), turn.reviewFiles);
         for (const check of turn.checks || []) {
           const status = check.timed_out ? 'Timed out' : `Exit ${check.exit_code}`;
-          add(details, 'p', `${status} · ${check.argv.join(' ')}`);
+          const freshness = check.current === false ? ' · Before later edits' : '';
+          add(details, 'p', `${status}${freshness} · ${check.name || check.argv.join(' ')}`);
+          if (check.output) add(details, 'pre', check.output);
+        }
+        for (const name of turn.skippedChecks || []) add(details, 'p', `Skipped check ${name}`);
+        for (const check of turn.checkErrors || []) add(details, 'p', `${check.name} · ${check.message}`);
+        if ((turn.files?.length || turn.proposed?.length) &&
+            !turn.checks?.length && !turn.skippedChecks?.length && !turn.checkErrors?.length) {
+          add(details, 'p', 'No verification commands ran.');
         }
         for (const note of turn.notes || []) add(details, 'p', note);
         for (const diff of turn.previews || []) add(details, 'pre', diff);

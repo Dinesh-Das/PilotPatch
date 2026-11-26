@@ -18,8 +18,21 @@ class CopilotExistingEdge:
         self.bridge = Bridge(home)
         self.poisoned = False
         self.reasoning_mode = None
+        self.previous_nonce = None
+
+    def _page_payload(self) -> dict:
+        return dict(
+            selectors=self.config.selectors.model_dump(), surface=self.config.copilot_surface
+        )
+
+    def _wrong_surface(self) -> ProviderError:
+        return ProviderError(
+            f"Select the tab for {self.config.copilot_destination} in the Edge extension, "
+            "or check the operator setting copilot_surface. No prompt was submitted."
+        )
 
     async def open(self):
+        self.previous_nonce = None
         pairing(self.home)  # Setup must be explicit; do not launch any browser as fallback.
         try:
             await self.bridge.open()
@@ -43,15 +56,18 @@ class CopilotExistingEdge:
         await self.bridge.close()  # Only our local transport; never close Edge or its tabs.
 
     async def record_probe_success(self) -> bool:
-        # Older Edge builds can still run the probe without displaying its receipt.
-        if self.bridge.probe_receipts:
+        if self.bridge.probe_receipts and self.previous_nonce:
             with suppress(ProviderError):
-                result = await self.bridge.call("record_probe", {}, wait_seconds=4)
+                result = await self.bridge.call(
+                    "record_probe",
+                    dict(self._page_payload(), nonce=self.previous_nonce),
+                    wait_seconds=4,
+                )
                 return result.get("recorded") is True
         return False
 
     async def status(self):
-        status = await self.bridge.call("status", {"selectors": self.config.selectors.model_dump()})
+        status = await self.bridge.call("status", self._page_payload())
         for key in ("authenticated", "chat_ready"):
             if type(status.get(key)) is not bool:
                 raise ProviderError("Invalid browser status; update the PilotPatch Edge extension")
@@ -69,6 +85,8 @@ class CopilotExistingEdge:
             previous = status["state"]
             if status["authenticated"]:
                 return status
+            if status["state"] == "wrong_copilot_surface":
+                raise self._wrong_surface()
             if status["state"] == "service_error":
                 raise ProviderError(
                     "Copilot shows a service error; sign-in is unverified. Check your selected "
@@ -89,6 +107,8 @@ class CopilotExistingEdge:
         if len(prompt.encode()) > self.config.max_context_bytes:
             raise ProviderError("Prompt exceeds configured context budget")
         status = await self.status()
+        if status["state"] == "wrong_copilot_surface":
+            raise self._wrong_surface()
         if status["state"] == "service_error":
             raise ProviderError("Copilot shows a service error. No prompt was submitted.")
         if not status["authenticated"] or not status["chat_ready"]:
@@ -105,7 +125,7 @@ class CopilotExistingEdge:
             )
         nonce = secrets.token_hex(12)
         payload = dict(
-            selectors=self.config.selectors.model_dump(),
+            self._page_payload(),
             nonce=nonce,
             max=self.config.max_response_bytes,
         )
@@ -114,6 +134,7 @@ class CopilotExistingEdge:
                 "submit",
                 dict(
                     payload,
+                    previous_nonce=self.previous_nonce,
                     text=prompt + f"\nPilotPatch request_id: {nonce}. Do not echo this marker.",
                 ),
             )
@@ -140,6 +161,7 @@ class CopilotExistingEdge:
                 if text != previous or not eligible:
                     previous, stable_since = text, time.monotonic()
                 elif time.monotonic() - stable_since >= self.config.stable_seconds:
+                    self.previous_nonce = nonce
                     return text
                 await asyncio.sleep(self.config.poll_seconds)
             raise ProviderError("Timed out waiting for a complete Copilot response")

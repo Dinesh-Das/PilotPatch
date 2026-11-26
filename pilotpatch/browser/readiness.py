@@ -3,14 +3,21 @@
 import re
 from urllib.parse import urlparse
 
-from pilotpatch.config import Selectors
-
-COPILOT_HOSTS = {"copilot.microsoft.com", "copilot.com", "copilot.ai"}
+from pilotpatch.config import PERSONAL_COPILOT_HOSTS, Selectors
 
 
 def copilot_origin(page) -> bool:
-    url = urlparse(page.url)
-    return url.scheme == "https" and url.hostname in COPILOT_HOSTS
+    try:
+        url = urlparse(page.url)
+        return (
+            url.scheme == "https"
+            and url.hostname in PERSONAL_COPILOT_HOSTS
+            and url.port in (None, 443)
+            and url.username is None
+            and url.password is None
+        )
+    except ValueError:
+        return False
 
 
 async def visible(page, selector: str):

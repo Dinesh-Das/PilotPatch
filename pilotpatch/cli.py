@@ -73,6 +73,9 @@ def parser() -> argparse.ArgumentParser:
         help="Default: existing Edge tab through the PilotPatch extension",
     )
     result.add_argument(
+        "--copilot-surface", choices=["personal", "work"], help="Require the matching Edge tab"
+    )
+    result.add_argument(
         "--dry-run",
         action="store_true",
         help="Preview edits; do not write project files or run commands",
@@ -102,7 +105,7 @@ def parser() -> argparse.ArgumentParser:
     return result
 
 
-def _consent(args, confirm, *, audit=False):
+def _consent(args, config, confirm, *, audit=False):
     scope = (
         "Eligible source, tests and configuration will be shared in successive audit batches. "
         if audit
@@ -110,7 +113,7 @@ def _consent(args, confirm, *, audit=False):
     )
     if not args.share_code and not confirm(
         "Send selected repository source, project instructions and tool results for this task to "
-        "Microsoft Copilot at https://copilot.com/ using the account in the selected "
+        f"{config.copilot_destination} using the account in the selected "
         "Edge connection? "
         + scope
         + "Confirm your organization permits this destination and account"
@@ -122,10 +125,10 @@ def _consent(args, confirm, *, audit=False):
 
 async def _task(args, config, store, state, *, resume=False, output=ui, conversation=None):
     if output is ui:
-        _consent(args, ui.confirm, audit=audit_request(state["task"]))
+        _consent(args, config, ui.confirm, audit=audit_request(state["task"]))
     project = Path(state["project"])
     if output is ui:
-        ui.banner(project)
+        ui.banner(project, config.copilot_destination)
         ui.event(f"Session: {state['id']}")
     permissions = Permissions(config.permission_mode, output.confirm)
     repo = Repository(project, config)
@@ -152,6 +155,9 @@ async def _task(args, config, store, state, *, resume=False, output=ui, conversa
             )
         state["status"] = "awaiting_review"
         store.save(state)
+        if tools.deferred_tests:
+            names_to_run = ", ".join(tools.deferred_tests)
+            summary += f"\n\nAfter all files are applied, PilotPatch will run {names_to_run}."
         if output.supports_file_review:
             selected = output.review_files(summary, changes, review_repo.review_groups(changes))
             changes = [change for index, change in enumerate(changes) if index in selected]
@@ -193,6 +199,11 @@ async def _task(args, config, store, state, *, resume=False, output=ui, conversa
         with lock:
             if resume:
                 state = store.load(state["id"])
+                if state.get("copilot_surface", "personal") != config.copilot_surface:
+                    raise ValueError("Resume with the original copilot_surface or start a new task")
+            else:
+                state["copilot_surface"] = config.copilot_surface
+                store.save(state)
             if output is not ui:
                 output.event("Connecting to your selected Copilot chat in Edge…")
             await provider.open()
@@ -200,6 +211,8 @@ async def _task(args, config, store, state, *, resume=False, output=ui, conversa
             if output is ui:
                 ui.event(f"Microsoft session: {status}")
             if not status["chat_ready"]:
+                if status.get("state") == "wrong_copilot_surface":
+                    raise RuntimeError(f"Select a tab for {config.copilot_destination} in Edge.")
                 raise RuntimeError(
                     "Copilot chat is not ready. In Edge, open the selected chat and check your "
                     "Microsoft sign-in. Run Test connection before retrying."
@@ -260,8 +273,9 @@ async def _editor_chat(args, config, store) -> int:
         )
         if not output.confirm(
             "Send your message, recent conversation, selected project files, instructions and "
-            "tool results to Microsoft Copilot Web? Confirm your organization permits sharing "
-            "with this destination and the account in the selected Edge chat." + audit_scope,
+            f"tool results to {config.copilot_destination}? Confirm your organization permits "
+            "sharing with this destination and the account in the selected Edge chat."
+            + audit_scope,
             source=True,
         ):
             output.emit("declined", message="Message was not sent. Source sharing was declined.")
@@ -362,7 +376,7 @@ async def _browser_command(command, args, config):
         elif command == "probe":
             from secrets import token_hex
 
-            ui.event("Edge connected. Checking the selected Copilot chat before sending the test.")
+            ui.event(f"Edge connected. Testing {config.copilot_destination}.")
             nonce = token_hex(8)
             token = f"PILOTPATCH_OK_{nonce}"
             response = await provider.send(
@@ -427,6 +441,7 @@ async def _doctor(args, config):
         "project_writable": None,
         "provider": config.provider,
         "browser_connection": config.browser_connection,
+        "copilot_destination": config.copilot_destination,
         "alternative_models": False,
         "telemetry": False,
     }
@@ -481,6 +496,7 @@ async def _doctor(args, config):
             results["chat_ready"] = status["chat_ready"]
             results["copilot_state"] = status.get("state")
             results["live_reply_verified"] = False
+            results["copilot_host"] = status.get("environment")
         except Exception as exc:
             results["browser_error"] = redact(str(exc))
         finally:
@@ -637,6 +653,8 @@ async def dispatch(args) -> int:
     overrides = config.model_dump()
     if args.browser_connection:
         overrides["browser_connection"] = args.browser_connection
+    if args.copilot_surface:
+        overrides["copilot_surface"] = args.copilot_surface
     if args.mode:
         overrides["permission_mode"] = args.mode
     if args.max_steps is not None:

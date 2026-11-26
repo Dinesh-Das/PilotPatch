@@ -10,16 +10,22 @@ test('manifest has stable pairing identity and scoped permissions', () => {
     .flatMap(b => [b >> 4, b & 15]).map(n => String.fromCharCode(97 + n)).join('');
   assert.equal(id, 'jhmhehhjehmldcehodmlbopiajhcghki');
   assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'scripting']);
-  assert.equal(manifest.host_permissions.length, 4);
-  assert.ok(manifest.host_permissions.every(p => !p.includes('<all_urls>') && !p.includes('https://*')));
+  assert.deepEqual(manifest.host_permissions, [
+    'https://copilot.com/*', 'https://copilot.microsoft.com/*', 'https://copilot.ai/*',
+    'https://copilot.cloud.microsoft/*', 'http://127.0.0.1/*',
+  ]);
   const source = fs.readFileSync('editors/edge/background.js', 'utf8');
   assert.ok(!source.includes('chrome.tabs.create'));
   assert.ok(!source.includes('chrome.windows.create'));
 });
 
-test('only exact public Copilot origins are eligible', () => {
-  for (const url of ['https://copilot.com/chat', 'https://copilot.microsoft.com/']) assert.ok(connection.isCopilot(url));
+test('only exact personal and work Copilot origins are eligible', () => {
+  for (const url of ['https://copilot.com/chat', 'https://copilot.microsoft.com/']) {
+    assert.equal(connection.surface(url), 'personal');
+  }
+  assert.equal(connection.surface('https://copilot.cloud.microsoft/'), 'work');
   for (const url of ['http://copilot.com', 'https://copilot.com.attacker.test/',
+    'https://copilot.cloud.microsoft.attacker.test/', 'https://copilotstudio.microsoft.com/',
     'https://attacker.test/?copilot.com', 'https://copilot.com:444/', 'https://user@copilot.com/', 'edge://settings']) {
     assert.equal(connection.isCopilot(url), false);
   }

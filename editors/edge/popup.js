@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const tabPatterns = ["copilot.com", "copilot.microsoft.com", "copilot.ai"].map(host => `https://${host}/*`);
+const tabPatterns = Object.values(PilotPatchConnection.hosts).flat().map(host => `https://${host}/*`);
 const checkTime = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
 let busy = false;
 let renderId = 0;
@@ -20,6 +20,10 @@ async function render() {
   const eligible = tabs.filter(tab => PilotPatchConnection.isCopilot(tab.url));
   const selected = selection.selection && selection.selectedClient === client &&
     eligible.find(tab => tab.id === selection.tabId);
+  const verified = selected && selection.verifiedProbe?.selection === selection.selection &&
+    Number.isFinite(selection.verifiedProbe.at) &&
+    selection.verifiedProbe.pageKey === await PilotPatchConnection.pageKey(selected.url);
+  if (id !== renderId) return;
   $("tabs").replaceChildren(new Option("Choose a Copilot tab", ""));
   for (const [index, tab] of eligible.entries()) {
     const host = new URL(tab.url).hostname;
@@ -38,8 +42,6 @@ async function render() {
   $("pair").disabled = busy;
   $("disconnect").disabled = busy;
   const connected = selected && selection.connectedSelection === selection.selection;
-  const verified = selected && selection.verifiedProbe?.selection === selection.selection &&
-    Number.isFinite(selection.verifiedProbe.at);
   $("status").textContent = !pair ? "Waiting for pairing file" :
     verified ? "Copilot reply verified" : connected ? "Edge linked to VS Code" :
       selected ? "Copilot tab selected" : eligible.length ? "Choose a Copilot tab" :

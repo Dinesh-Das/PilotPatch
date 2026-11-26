@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.4 — 2026-11-26
+
+- Require the selected Edge tab to match the configured personal or work Copilot destination.
+- Stop continuing a request if the selected conversation changes between turns.
+- Run configured checks after a full VS Code draft is approved and applied. Label checks
+  that ran before later edits.
+- Isolate noninteractive commands from the editor's approval input.
+- Keep combined audit and implementation requests on the edit workflow.
+
 ## 0.5.3 — 2026-11-26
 
 - Check the offline bundle before installing packages and report missing files by name.

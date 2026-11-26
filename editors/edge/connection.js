@@ -1,11 +1,19 @@
 "use strict";
 const PilotPatchConnection = {
-  isCopilot(value) {
+  hosts: Object.freeze({personal: Object.freeze(["copilot.com", "copilot.microsoft.com", "copilot.ai"]),
+    work: Object.freeze(["copilot.cloud.microsoft"])}),
+  surface(value) {
     try {
       const url = new URL(value);
-      return url.protocol === "https:" && !url.port && !url.username && !url.password
-        && ["copilot.com", "copilot.microsoft.com", "copilot.ai"].includes(url.hostname);
-    } catch { return false; }
+      if (url.protocol === "https:" && !url.port && !url.username && !url.password) {
+        return Object.keys(this.hosts).find(surface => this.hosts[surface].includes(url.hostname));
+      }
+    } catch { /* URLs outside Copilot are ineligible. */ }
+    return undefined;
+  },
+  isCopilot(value) { return this.surface(value) !== undefined; },
+  async pageKey(url) {
+    return this.hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url)));
   },
   validatePair(value, extensionId) {
     if (value?.version !== 1 || value.extension_id !== extensionId

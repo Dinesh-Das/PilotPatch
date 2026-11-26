@@ -3,9 +3,12 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from pilotpatch.agent.protocol import StrictModel
+
+WORK_COPILOT_HOST = "copilot.cloud.microsoft"
+PERSONAL_COPILOT_HOSTS = frozenset({"copilot.com", "copilot.microsoft.com", "copilot.ai"})
 
 
 def default_home() -> Path:
@@ -52,7 +55,8 @@ class Selectors(StrictModel):
         "#mectrl_main_trigger"
     )
     sign_in: str = (
-        'a[href*="login.live.com"], button[aria-label="Sign in" i], '
+        'a[href*="login.live.com"], a[href^="https://login.microsoftonline.com/"], '
+        'button[aria-label="Sign in" i], '
         'a[aria-label="Sign in" i], [role="button"][aria-label="Sign in" i]'
     )
     errors: str = '[role="alert"]'
@@ -61,6 +65,7 @@ class Selectors(StrictModel):
 class Config(StrictModel):
     provider: Literal["copilot_browser"] = "copilot_browser"
     browser_connection: Literal["existing-edge", "managed-edge"] = "existing-edge"
+    copilot_surface: Literal["personal", "work"] = "personal"
     edge_connect_timeout: int = Field(default=45, ge=1, le=120)
     permission_mode: Literal["read-only", "approve", "auto-edit"] = "approve"
     max_steps: int = Field(default=40, ge=1, le=500)
@@ -79,6 +84,18 @@ class Config(StrictModel):
     test_commands: dict[str, list[str]] = Field(default_factory=dict)
     proxy_server: str | None = None
     selectors: Selectors = Field(default_factory=Selectors)
+
+    @model_validator(mode="after")
+    def validate_work_connection(self):
+        if self.copilot_surface == "work" and self.browser_connection != "existing-edge":
+            raise ValueError("Work Copilot requires existing-edge and an explicitly selected tab")
+        return self
+
+    @property
+    def copilot_destination(self) -> str:
+        if self.copilot_surface == "work":
+            return f"Microsoft Copilot for work (https://{WORK_COPILOT_HOST}/)"
+        return "Microsoft Copilot personal web (copilot.com, copilot.microsoft.com, copilot.ai)"
 
 
 def load_config(path: Path | None = None) -> Config:
