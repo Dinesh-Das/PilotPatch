@@ -211,8 +211,9 @@ To use a separate operator-owned configuration file, replace this example path:
 ```
 
 Repository YAML is never loaded automatically. `test_commands` and `allowed_commands`
-preauthorize exact argument vectors; configure them only after reviewing the commands
-and repository. `--share-code` does not approve edits or commands.
+preauthorize exact argument vectors at the project root. Commands in subdirectories
+require approval. Review the commands and repository when configuring preauthorization.
+`--share-code` does not approve edits or commands.
 
 For separate private state, outside every target project:
 

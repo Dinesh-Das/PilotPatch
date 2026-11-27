@@ -57,15 +57,16 @@ BLOCKED = re.compile(
 AUDIT_REQUEST = re.compile(
     r"\s*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
     r"(?:(?:do|run|conduct|perform)\s+(?:(?:an?|the)\s+)?"
-    r"(?:(?:deep|full|thorough|comprehensive|codebase|code)\s+)*)?"
+    r"(?:(?:deep|full|thorough|comprehensive|rigorous|no-holds-barred|security|"
+    r"performance|codebase|code),?\s+)*)?"
     r"(?:(?:deep|deeply|thoroughly|brutally)\s+)?"
-    r"(?:(?:audit|review)\s+(?:(?:the|this|my|our)\s+)?(?:entire\s+)?"
+    r"(?:(?:audit|review)\s+(?:of\s+)?(?:(?:the|this|my|our)\s+)?(?:entire\s+)?"
     r"(?:codebase|repository|repo|project)\b|audit\s*[.!]?\s*$)",
     re.I,
 )
 AUDIT_EDITS = re.compile(
     r"(?:\band\b|\bthen\b|[,;.!])\s+(?:please\s+)?"
-    r"(?:fix|apply|implement|edit|rewrite|refactor|improve|make\s+(?:it|"
+    r"(?:fix|apply|implement|edit|rewrite|refactor|improve|optimi[sz]e|make\s+(?:it|"
     r"(?:the|this)\s+(?:app(?:lication)?|code(?:base)?|project|repo(?:sitory)?|ui)))\b",
     re.I,
 )

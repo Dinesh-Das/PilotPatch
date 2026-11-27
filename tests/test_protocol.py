@@ -24,6 +24,8 @@ def test_fenced_tool_call():
         '{"type":"final","type":"tool_call"}',
         "prefix ```json\n{}\n```",
         '{"type":"tool_call","id":"a","tool":"read_file","arguments":{"x":NaN}}',
+        '{"type":"tool_call","id":"a","tool":"read_file","arguments":{"x":1e999}}',
+        r'{"type":"tool_call","id":"a","tool":"read_file","arguments":{"path":"\ud800"}}',
     ],
 )
 def test_invalid_messages_are_never_executed(text):

@@ -99,6 +99,7 @@ def test_line_ranges_preserve_private_key_redaction_and_byte_limit(tmp_path):
     )
     assert "example-private-key-body" not in fs.repo.read_range("fixture.py", 3, 3)["content"]
     assert "after = 2" in fs.repo.read_range("fixture.py", 3, 5)["content"]
+    assert fs.repo.search("after")["matches"] == [dict(path="fixture.py", line=5, text="after = 2")]
     fs.repo = Repository(fs.repo.root, Config(max_file_bytes=1024))
     target.write_text(("é" * 280 + "\n") * 2, encoding="utf-8")
     with pytest.raises(ValueError, match="Range too large"):
@@ -136,6 +137,7 @@ def test_repository_diff_fetches_only_changed_blobs(tmp_path, monkeypatch):
     ):
         subprocess.run(["git", *args], cwd=root, check=True)
     (root / "file 4.py").write_bytes(b"value = 2\n")
+    (root / "file 3.py").write_bytes(b"value = 3\n")
     invoked = []
     real_run = subprocess.run
 
@@ -146,6 +148,7 @@ def test_repository_diff_fetches_only_changed_blobs(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", run)
     report = fs.repo.git_diff()
     assert "+value = 2" in report["output"]
+    assert "+value = 3" in report["output"]
     assert not report["truncated"]
     assert len(invoked) == 2
     (root / "fixture.txt").write_bytes(
@@ -175,6 +178,28 @@ def test_write_hash_prevents_lost_edits(tmp_path):
     with pytest.raises(ValueError):
         fs.write("a", "overwrite", None)
     assert (fs.repo.root / "a").read_text() == "user edit"
+
+
+@pytest.mark.parametrize("review", [False, True])
+def test_write_does_not_accept_binary_text(tmp_path, review):
+    fs = tools(tmp_path)
+    if review:
+        fs.repo = ReviewRepository(fs.repo)
+    with pytest.raises(ValueError, match="Binary"):
+        fs.write("a.py", "before\x00after", None)
+    assert not (fs.repo.root / "a.py").exists()
+
+
+def test_write_verification_failure_has_unknown_outcome(tmp_path, monkeypatch):
+    fs = tools(tmp_path)
+
+    def unavailable(_):
+        raise PermissionError("verification unreadable")
+
+    monkeypatch.setattr(fs.repo, "raw", unavailable)
+    with pytest.raises(RuntimeError, match="outcome is unknown"):
+        fs.write("a.py", "written", None)
+    assert (fs.repo.root / "a.py").read_text() == "written"
 
 
 @pytest.mark.parametrize("review,dry_run", [(False, False), (True, False), (False, True)])
@@ -259,7 +284,20 @@ def test_git_status_diff_exclude_sensitive_content(tmp_path):
     fs = tools(tmp_path)
     subprocess.run(["git", "init", "-q"], cwd=fs.repo.root, check=True)
     (fs.repo.root / "a.py").write_text("one\n")
-    assert "a.py" in fs.repo.git_status()["output"]
+    (fs.repo.root / ".env.example").write_text("example\n")
+    (fs.repo.root / "node_modules").mkdir()
+    (fs.repo.root / "node_modules/a.js").write_text("module\n")
+    assert fs.repo.git_status()["output"] == "?? a.py\n"
+
+
+def test_git_status_names_are_relative_to_the_selected_subdirectory(tmp_path):
+    root = tools(tmp_path).repo.root
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    (root / "outside.py").write_text("pass\n")
+    (root / "nested").mkdir()
+    (root / "nested/file name.py").write_text("pass\n")
+    status = Repository(root / "nested", Config()).git_status()
+    assert status == dict(output='?? "file name.py"\n', truncated=False)
 
 
 def test_readonly_git_cannot_execute_project_shadow_binary(tmp_path, monkeypatch):

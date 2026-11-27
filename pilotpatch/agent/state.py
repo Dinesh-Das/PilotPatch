@@ -4,6 +4,7 @@ import shutil
 import time
 import uuid
 from datetime import UTC, datetime
+from heapq import nlargest
 from pathlib import Path
 
 from filelock import FileLock, Timeout
@@ -65,15 +66,24 @@ class SessionStore:
         if path.stat().st_size > 20000000:
             raise ValueError("Session state is too large")
         state = json.loads(path.read_text(encoding="utf-8"))
-        if state.get("id") != session_id or state.get("version") != 1:
+        if (
+            not isinstance(state, dict)
+            or state.get("id") != session_id
+            or state.get("version") != 1
+        ):
             raise ValueError("Unsupported or mismatched session state")
         return state
 
+    def _state_files(self):
+        for path in self.sessions.glob("*/state.json"):
+            try:
+                yield path.stat().st_mtime, path
+            except OSError:
+                continue  # The task may have been pruned from another process.
+
     def history(self) -> list[dict]:
         entries = []
-        for path in sorted(
-            self.sessions.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True
-        )[:100]:
+        for _, path in nlargest(100, self._state_files(), key=lambda item: item[0]):
             try:
                 state = self.load(path.parent.name)
                 entries.append({k: state[k] for k in ("id", "status", "project", "updated_at")})
@@ -90,17 +100,18 @@ class SessionStore:
     def prune(self, retention_days: int):
         cutoff = time.time() - retention_days * 86400
         # History is a 100-entry UI view; retention must inspect older sessions too.
-        for path in self.sessions.glob("*/state.json"):
+        for modified, path in self._state_files():
+            if modified >= cutoff:
+                continue
             try:
                 session_id = path.parent.name
                 with self.task_lock(session_id):
+                    if path.stat().st_mtime >= cutoff:
+                        continue  # Another process may have resumed it before we locked.
                     state = self.load(session_id)
-                    directory = self.directory(session_id)
-                    if (
-                        state["status"] != "completed"
-                        or (directory / "state.json").stat().st_mtime >= cutoff
-                    ):
+                    if state["status"] != "completed":
                         continue
+                    directory = self.directory(session_id)
                     # Respect an active pre-upgrade task too. Merely finding its old
                     # lock file is insufficient: a crashed process can leave it behind.
                     if (directory / "task.lock").exists():

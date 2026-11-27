@@ -124,20 +124,10 @@ def _consent(args, config, confirm, *, audit=False):
 
 
 async def _task(args, config, store, state, *, resume=False, output=ui, conversation=None):
-    if output is ui:
-        _consent(args, config, ui.confirm, audit=audit_request(state["task"]))
-    project = Path(state["project"])
-    if output is ui:
-        ui.banner(project, config.copilot_destination)
-        ui.event(f"Session: {state['id']}")
     permissions = Permissions(config.permission_mode, output.confirm)
-    repo = Repository(project, config)
     session_dir = store.directory(state["id"])
     lock = store.task_lock(state["id"])
-    provider = browser_provider(args.home, config)
-    review_repo = (
-        ReviewRepository(repo) if output is not ui and state.get("editor_review") else None
-    )
+    provider = None
 
     async def review_changes(summary):
         changes = sorted(review_repo.changes.values(), key=lambda item: item.after is None)
@@ -199,11 +189,22 @@ async def _task(args, config, store, state, *, resume=False, output=ui, conversa
         with lock:
             if resume:
                 state = store.load(state["id"])
+                if state["status"] == "completed":
+                    return state["final"]
                 if state.get("copilot_surface", "personal") != config.copilot_surface:
                     raise ValueError("Resume with the original copilot_surface or start a new task")
-            else:
+            if output is ui:
+                _consent(args, config, ui.confirm, audit=audit_request(state["task"]))
+                ui.banner(state["project"], config.copilot_destination)
+                ui.event(f"Session: {state['id']}")
+            repo = Repository(Path(state["project"]), config)
+            review_repo = (
+                ReviewRepository(repo) if output is not ui and state.get("editor_review") else None
+            )
+            if not resume:
                 state["copilot_surface"] = config.copilot_surface
                 store.save(state)
+            provider = browser_provider(args.home, config)
             if output is not ui:
                 output.event("Connecting to your selected Copilot chat in Edge…")
             await provider.open()
@@ -245,7 +246,8 @@ async def _task(args, config, store, state, *, resume=False, output=ui, conversa
     except Timeout as exc:
         raise RuntimeError("This task is already running in another process") from exc
     finally:
-        await provider.close()
+        if provider is not None:
+            await provider.close()
     return result
 
 
@@ -675,7 +677,11 @@ async def dispatch(args) -> int:
         if args.init:
             if target.exists():
                 raise ValueError("Configuration already exists; edit it explicitly")
-            atomic_bytes(target, yaml.safe_dump(Config().model_dump(), sort_keys=False).encode())
+            atomic_bytes(
+                target,
+                yaml.safe_dump(Config().model_dump(), sort_keys=False).encode(),
+                exclusive=True,
+            )
             ui.event(f"Created operator configuration: {target}")
         else:
             ui.event(redact(yaml.safe_dump(config.model_dump(), sort_keys=False)))

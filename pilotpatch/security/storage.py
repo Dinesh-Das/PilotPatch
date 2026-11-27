@@ -55,5 +55,7 @@ def atomic_bytes(path: Path, data: bytes, *, exclusive: bool = False) -> None:
             os.unlink(temporary)
 
 
-def atomic_json(path: Path, value) -> None:
-    atomic_bytes(path, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8"))
+def atomic_json(path: Path, value, *, exclusive: bool = False) -> None:
+    atomic_bytes(
+        path, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8"), exclusive=exclusive
+    )

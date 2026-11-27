@@ -1,6 +1,7 @@
 import difflib
 import fnmatch
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -65,11 +66,17 @@ class Repository:
             nonlocal limited
             limited = True
 
-        def allowed(base: Path, name: str, is_dir: bool, specs) -> bool:
-            path = base / name
-            relative = path.relative_to(self.root).as_posix()
-            if name.lower() in EXCLUDED or sensitive(relative):
+        def allowed(path: Path, relative: str, is_dir: bool, specs) -> bool:
+            if path.name.lower() in EXCLUDED or sensitive(relative):
                 return False
+            for parent, spec in reversed(specs):
+                decision = spec.check_file(
+                    path.relative_to(parent).as_posix() + ("/" if is_dir else "")
+                ).include
+                if decision is not None:
+                    if decision:
+                        return False
+                    break
             try:
                 self.guard.resolve(relative, directory=is_dir)
             except SafetyError:
@@ -77,35 +84,37 @@ class Repository:
             except OSError as exc:
                 unreadable(exc)
                 return False
-            for parent, spec in reversed(specs):
-                decision = spec.check_file(
-                    path.relative_to(parent).as_posix() + ("/" if is_dir else "")
-                ).include
-                if decision is not None:
-                    return not decision
             return True
 
         # A scoped scan must still honor ignored ancestors that a root walk would prune.
         parent = self.root
         for part in scan_root.relative_to(self.root).parts:
-            if not allowed(parent, part, True, self._ignore_specs(parent, ignore_cache)):
+            child = parent / part
+            if not allowed(
+                child,
+                child.relative_to(self.root).as_posix(),
+                True,
+                self._ignore_specs(parent, ignore_cache),
+            ):
                 return [], limited
-            parent /= part
+            parent = child
 
         for current, dirs, files in os.walk(scan_root, followlinks=False, onerror=unreadable):
             if time.monotonic() > deadline:
                 return result, True
             base = Path(current)
             specs = self._ignore_specs(base, ignore_cache)
-            dirs[:] = sorted(d for d in dirs if allowed(base, d, True, specs))
+            prefix = base.relative_to(self.root).as_posix()
+            prefix = "" if prefix == "." else prefix + "/"
+            dirs[:] = sorted(d for d in dirs if allowed(base / d, prefix + d, True, specs))
             for name in sorted(files):
                 visited += 1
                 if visited > 50000 or time.monotonic() > deadline:
                     return result, True
-                relative = (base / name).relative_to(self.root).as_posix()
+                relative = prefix + name
                 if (
                     fnmatch.fnmatchcase(relative, pattern) or Path(relative).match(pattern)
-                ) and allowed(base, name, False, specs):
+                ) and allowed(base / name, relative, False, specs):
                     if len(result) >= limit:
                         return result, True
                     result.append(relative)
@@ -131,7 +140,10 @@ class Repository:
         return self.raw(name) if self.guard.resolve(name).exists() else None
 
     def open_text_bytes(self, name: str):
-        return self.guard.resolve(name).open("rb")
+        path = self.guard.resolve(name)
+        if not path.is_file():
+            raise ValueError("File does not exist or is not a regular file")
+        return path.open("rb")
 
     def read(self, name: str) -> dict:
         data = self.raw(name)
@@ -197,7 +209,7 @@ class Repository:
         skipped = 0
         for file in files:
             try:
-                content = self.read(file)["content"]
+                content = redact(self.raw(file).decode("utf-8-sig"), preserve_lines=True)
             except (OSError, ValueError):
                 skipped += 1
                 continue
@@ -236,12 +248,40 @@ class Repository:
         )
 
     def git_status(self) -> dict:
-        output = self._git(["status", "--porcelain=v1", "-unormal"])
-        # Status includes names only; content is never obtained through an unfiltered git diff.
-        return dict(
-            output=redact(output)[: self.config.max_output_bytes],
-            truncated=len(output.encode()) >= self.config.max_output_bytes,
+        prefix = self._git_bytes(["rev-parse", "--show-prefix"]).removesuffix(b"\n")
+        # In normal mode Git can collapse an untracked selected subtree into its
+        # root directory name, which carries no relative entry for this project.
+        untracked = "-uall" if prefix else "-unormal"
+        raw = self._git_bytes(
+            ["status", "--porcelain=v1", "-z", untracked, "--ignore-submodules=dirty", "--", "."]
         )
+
+        def status_name(path: bytes) -> str:
+            if not path.startswith(prefix):
+                raise SafetyError("Git name is outside the project")
+            name = path[len(prefix) :].decode("utf-8")
+            self.guard.resolve(name.removesuffix("/"), directory=name.endswith("/"))
+            name = redact(name)
+            return json.dumps(name, ensure_ascii=False) if any(c.isspace() for c in name) else name
+
+        entries = iter(raw.split(b"\0"))
+        output = bytearray()
+        for entry in entries:
+            if not entry:
+                break
+            code, path = entry[:2].decode("ascii"), entry[3:]
+            source = next(entries, b"") if "R" in code or "C" in code else None
+            try:
+                name = status_name(path)
+                if source is not None:
+                    name = f"{status_name(source)} -> {name}"
+            except (ValueError, OSError):
+                continue
+            line = f"{code} {name}\n".encode()
+            if len(output) + len(line) > self.config.max_output_bytes:
+                return dict(output=output.decode(), truncated=True)
+            output.extend(line)
+        return dict(output=output.decode(), truncated=False)
 
     def git_diff(self, name: str | None = None) -> dict:
         if name:
@@ -249,7 +289,6 @@ class Repository:
             truncated = False
         else:
             names, truncated = self.scan_files(limit=1000)
-        output = bytearray()
         revisions = "".join(f"HEAD:./{relative}\n" for relative in names).encode()
         try:
             metadata = (
@@ -261,14 +300,55 @@ class Repository:
             )
         except (ValueError, OSError, subprocess.TimeoutExpired):
             metadata = []
+            truncated = bool(names)
+        output = bytearray()
+        cap = self.config.max_output_bytes
+        for batch in self._changed_blob_batches(names, metadata):
+            try:
+                originals = self._read_blob_batch(batch)
+            except (ValueError, OSError, subprocess.TimeoutExpired):
+                truncated = True
+                continue
+            for (relative, data, _, _), original in zip(batch, originals, strict=True):
+                try:
+                    self.validate_text(original)
+                except ValueError:
+                    continue  # The text-only tools exclude binary or non-UTF-8 revisions.
+                # Redact complete files before diffing so removed private key fragments
+                # cannot appear without their delimiters.
+                diff = "".join(
+                    difflib.unified_diff(
+                        redact(original.decode("utf-8-sig")).splitlines(keepends=True),
+                        redact(data.decode("utf-8-sig")).splitlines(keepends=True),
+                        fromfile=f"a/{relative}",
+                        tofile=f"b/{relative}",
+                    )
+                )
+                safe = redact(diff).encode()
+                remaining = cap - len(output)
+                output.extend(safe[:remaining])
+                if len(safe) > remaining:
+                    truncated = True
+                    break
+            if len(output) == cap:
+                break
+        return dict(
+            output=output.decode("utf-8", errors="ignore"),
+            truncated=truncated or len(output) == cap,
+            note="Filtered text diff against HEAD; untracked/deleted files use local session diff",
+        )
+
+    def _changed_blob_batches(self, names, metadata):
+        batch, total = [], 0
         for relative, entry in zip(names, metadata, strict=False):
             fields = entry.split()
             if len(fields) != 3 or fields[1] != b"blob" or not fields[2].isdigit():
                 continue
-            oid, _, size = fields
+            oid = fields[0]
             if len(oid) not in {40, 64} or any(c not in b"0123456789abcdef" for c in oid):
                 continue
-            if int(size) > self.config.max_file_bytes:
+            size = int(fields[2])
+            if size > self.config.max_file_bytes:
                 continue
             try:
                 data = self.raw(relative)
@@ -278,27 +358,34 @@ class Repository:
                 digest.update(data)
                 if digest.hexdigest().encode() == oid:
                     continue
-                original = self.validate_text(self._git_bytes(["cat-file", "blob", oid.decode()]))
-            except (ValueError, OSError, subprocess.TimeoutExpired):
+            except (ValueError, OSError):
                 continue
-            # Redact both complete files before diffing so removed private key
-            # fragments cannot appear without their delimiters.
-            diff = "".join(
-                difflib.unified_diff(
-                    redact(original.decode("utf-8-sig")).splitlines(keepends=True),
-                    redact(data.decode("utf-8-sig")).splitlines(keepends=True),
-                    fromfile=f"a/{relative}",
-                    tofile=f"b/{relative}",
-                )
-            )
-            safe = redact(diff).encode()
-            remaining = self.config.max_output_bytes - len(output)
-            output.extend(safe[:remaining])
-            if len(safe) > remaining:
-                truncated = True
-                break
-        return dict(
-            output=output.decode("utf-8", errors="ignore"),
-            truncated=truncated,
-            note="Filtered text diff against HEAD; untracked/deleted files use local session diff",
+            cost = size + len(data) + 100
+            if batch and (len(batch) >= 32 or total + cost > 2_000_000):
+                yield batch
+                batch, total = [], 0
+            batch.append((relative, data, oid, size))
+            total += cost
+        if batch:
+            yield batch
+
+    def _read_blob_batch(self, batch):
+        # The inputs are object IDs from HEAD metadata. Validate the exact response
+        # lengths before associating any returned contents with a project path.
+        response = self._git_bytes(
+            ["cat-file", "--batch", "--buffer"],
+            input_data=b"".join(oid + b"\n" for _, _, oid, _ in batch),
         )
+        originals = []
+        offset = 0
+        for _, _, oid, size in batch:
+            header = oid + f" blob {size}\n".encode()
+            start = offset + len(header)
+            end = start + size
+            if response[offset:start] != header or response[end : end + 1] != b"\n":
+                raise ValueError("Unexpected Git blob response")
+            originals.append(response[start:end])
+            offset = end + 1
+        if offset != len(response):
+            raise ValueError("Unexpected Git blob response")
+        return originals

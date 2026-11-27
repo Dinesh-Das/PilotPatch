@@ -10,6 +10,10 @@ from pilotpatch.tools.repository import Repository, sha256
 from pilotpatch.tools.review import Change, ReviewRepository, text_diff
 
 
+class WriteOutcomeUnknown(RuntimeError):
+    """A filesystem operation started but its final result could not be verified."""
+
+
 class FileTools:
     def __init__(
         self,
@@ -48,11 +52,8 @@ class FileTools:
             text = before.decode("utf-8-sig")
             if redact(text) != text:
                 raise ValueError("File contains redacted credential patterns; edit it manually")
-        if after is not None and len(after) > self.repo.config.max_file_bytes:
-            raise ValueError("Proposed file exceeds the file size limit")
         if before is not None and before == after:
             return dict(path=name, applied=False, unchanged=True, sha256=sha256(before))
-        diff = text_diff(name, before, after)
         if isinstance(self.repo, ReviewRepository):
             self.repo.stage(name, before, after)
             return dict(
@@ -61,6 +62,9 @@ class FileTools:
                 staged=True,
                 sha256=sha256(after) if after is not None else None,
             )
+        if after is not None:
+            self.repo.validate_text(after)
+        diff = text_diff(name, before, after)
         self.preview(diff)
         if self.dry_run:
             return dict(path=name, diff=diff, applied=False, dry_run=True)
@@ -85,10 +89,18 @@ class FileTools:
         else:
             previous_mode = path.stat().st_mode if path.exists() else None
             atomic_bytes(path, after, exclusive=before is None)
-            if previous_mode is not None:
-                os.chmod(path, previous_mode)
-            if path.read_bytes() != after:
-                raise OSError("Write verification failed; inspect session backups")
+            try:
+                if previous_mode is not None:
+                    os.chmod(path, previous_mode)
+                if self.repo.raw(name) == after:
+                    return
+            except (OSError, ValueError) as exc:
+                raise WriteOutcomeUnknown(
+                    f"Write outcome is unknown for {name}; inspect the file and session backup"
+                ) from exc
+            raise WriteOutcomeUnknown(
+                f"Write outcome is unknown for {name}; inspect the file and session backup"
+            )
 
     def write(self, name: str, content: str, expected_sha256: str | None) -> dict:
         before = self.repo.existing(name)
@@ -109,7 +121,7 @@ class FileTools:
         return self._change(name, before, after)
 
     def patch(self, patch: str) -> dict:
-        first = patch.splitlines()[0] if patch else ""
+        first = patch.partition("\n")[0].removesuffix("\r")
         if not first.startswith("--- a/"):
             raise ValueError("Patch must start with --- a/path")
         name = first[6:]
@@ -136,11 +148,11 @@ class FileTools:
             or sha256(before) != expected_sha256
         ):
             raise ValueError("Rename destination exists or source hash mismatch")
+        text = before.decode("utf-8-sig")
+        if redact(text) != text:
+            raise ValueError("File contains redacted credential patterns; rename it manually")
         if isinstance(self.repo, ReviewRepository):
             # Stage the destination first: a failed target validation must leave the source intact.
-            text = before.decode("utf-8-sig")
-            if redact(text) != text:
-                raise ValueError("File contains redacted credential patterns; rename it manually")
             self.repo.stage(destination, None, before)
             self.repo.stage(name, before, None)
             self.repo.link_rename(source, target)
@@ -161,5 +173,10 @@ class FileTools:
             source.rename(target)
         else:
             os.link(source, target)
-            source.unlink()
+            try:
+                source.unlink()
+            except OSError as exc:
+                raise WriteOutcomeUnknown(
+                    f"Rename outcome is unknown for {name} and {destination}; inspect both paths"
+                ) from exc
         return dict(path=name, destination=destination, applied=True)

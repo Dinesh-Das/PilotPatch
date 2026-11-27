@@ -6,7 +6,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from pilotpatch.browser.bridge import Bridge, pairing
+from pilotpatch.browser.bridge import Bridge
 from pilotpatch.config import Config
 from pilotpatch.providers.base import AuthenticationRequired, ProviderError
 
@@ -33,7 +33,6 @@ class CopilotExistingEdge:
 
     async def open(self):
         self.previous_nonce = None
-        pairing(self.home)  # Setup must be explicit; do not launch any browser as fallback.
         try:
             await self.bridge.open()
             await asyncio.wait_for(self.bridge.connected.wait(), self.config.edge_connect_timeout)
@@ -144,8 +143,8 @@ class CopilotExistingEdge:
             self.reasoning_mode = mode if mode in ("think_deeper", "auto") else "current"
             deadline = time.monotonic() + self.config.response_timeout
             previous, stable_since = None, time.monotonic()
-            while time.monotonic() < deadline:
-                data = await self.bridge.call("response", payload)
+            while (remaining := deadline - time.monotonic()) > 0:
+                data = await self.bridge.call("response", payload, wait_seconds=min(15, remaining))
                 if data.get("error") or data.get("ambiguous") or data.get("oversize"):
                     raise ProviderError("Copilot response failed or was ambiguous; inspect Edge")
                 text = data.get("text", "")
@@ -163,7 +162,9 @@ class CopilotExistingEdge:
                 elif time.monotonic() - stable_since >= self.config.stable_seconds:
                     self.previous_nonce = nonce
                     return text
-                await asyncio.sleep(self.config.poll_seconds)
+                await asyncio.sleep(
+                    min(self.config.poll_seconds, max(0, deadline - time.monotonic()))
+                )
             raise ProviderError("Timed out waiting for a complete Copilot response")
         except BaseException:
             self.poisoned = True

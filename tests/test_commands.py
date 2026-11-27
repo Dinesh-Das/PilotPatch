@@ -54,3 +54,14 @@ async def test_exact_preauthorization_not_prefix_matching(tmp_path):
     assert (await instance.run(argv))["exit_code"] == 0
     with pytest.raises(PermissionError):
         await instance.run(argv + ["extra"])
+    (tmp_path / "nested").mkdir()
+    with pytest.raises(PermissionError):
+        await instance.run(argv, cwd="nested")
+
+
+async def test_clipped_command_output_preserves_only_complete_lines(tmp_path):
+    result = await runner(tmp_path, max_output_bytes=1024).run(
+        [sys.executable, "-c", "print('first line'); print('second ' + 'x' * 2000)"]
+    )
+    assert result["truncated"] is True
+    assert result["output"].splitlines() == ["first line"]

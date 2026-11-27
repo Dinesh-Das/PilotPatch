@@ -1,5 +1,12 @@
 # Validation report
 
+## Codebase audit and optimization
+
+**226 Python tests passed, 5 skipped.** Nineteen JavaScript tests, Ruff, package
+validation and an isolated offline Office installation passed. The skipped tests
+were four live Microsoft-account checks and one Windows symlink-privilege check.
+See the [codebase audit](audit-2026-11-27.md) for findings and benchmarks.
+
 ## Setup and packaging audit (0.2.3)
 
 **149 Python tests passed, 5 skipped.** Fourteen JavaScript checks, Ruff lint and

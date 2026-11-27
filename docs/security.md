@@ -18,11 +18,13 @@ permissions independently of prompt instructions.
   through a tightly restricted cmd invocation. Command execution, including tests,
   can run arbitrary repository code with the operator's user permissions. This is
   an approval boundary, not an OS sandbox. Approve only trusted repositories/commands.
-- Exact argv preauthorization is scoped to operator configuration, never a command
-  prefix. Install/network/system operations have no automatic permission.
+- Operator configuration can preauthorize an exact argv at the project root.
+  Commands in subdirectories require approval. Install/network/system operations
+  have no automatic permission.
 - Editing compares raw file hashes or exact unique old text, shows a diff, rechecks
-  after approval, saves an original and uses atomic replacement. Writes preserve
-  existing permissions; exact replacement preserves a UTF-8 BOM. No Git reset/clean,
+  after approval, saves an original and uses atomic replacement. Writes restore
+  portable mode bits; Windows per-file ACLs may change on replacement. Exact
+  replacement preserves a UTF-8 BOM. No Git reset/clean,
   automatic commit, or removal of unrelated user work occurs in target repositories.
 - A patch is one file, exact hunks, no fuzzy matching. Multi-file changes are separate
   calls; interruption can leave earlier calls applied, explicitly visible in state/diff.

@@ -21,14 +21,27 @@ def test_context_preserves_schema_task_and_bounds_source(tmp_path):
     assert "Explain this project" in prompt
 
 
-def test_combined_audit_and_edit_keeps_the_edit_workflow(tmp_path):
-    task = "Brutally audit the codebase, make the application faster."
+@pytest.mark.parametrize(
+    "task",
+    [
+        "Brutally audit the codebase, make the application faster.",
+        "Do a rigorous, no-holds-barred audit of the entire codebase. "
+        "Identify every weakness, inefficiency, and bug, then optimize the application",
+        "Audit the repository and optimise slow operations.",
+    ],
+)
+def test_combined_audit_and_edit_keeps_the_edit_workflow(tmp_path, task):
     assert edit_request(task)
     assert not audit_request(task)
     assert audit_request("Brutally audit the codebase and report your findings.")
     assert audit_request("Audit the codebase and make the findings easy to share.")
     builder = ContextBuilder(Repository(tmp_path, Config()))
     assert "both a repository audit and edits" in builder.initial(task)
+
+
+def test_audit_recognizes_audit_of_the_project():
+    assert audit_request("Do a rigorous, no-holds-barred audit of the entire codebase.")
+    assert audit_request("Perform a full security audit of our repository and report findings.")
 
 
 def test_work_surface_cannot_use_managed_edge():
@@ -108,3 +121,15 @@ def test_retention_removes_only_completed_unlocked_sessions(tmp_path):
     store.prune(30)
     assert not directory.exists()
     assert active_directory.exists()
+
+
+def test_retention_skips_recent_state_before_locking_or_loading(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path)
+    store.create(tmp_path / "project", "recent")
+
+    def unexpected(_):
+        pytest.fail("Retention should only lock and read old sessions")
+
+    monkeypatch.setattr(store, "task_lock", unexpected)
+    monkeypatch.setattr(store, "load", unexpected)
+    store.prune(30)

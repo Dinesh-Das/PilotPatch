@@ -1,8 +1,10 @@
 """Strict single-file unified diffs; no fuzzy matching, commands, binary or mode changes."""
 
+import io
 import re
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)\r?\n?$")
+_NO_NEWLINE = "\\ No newline at end of file"
 
 
 def apply_unified(patch: str, original: str) -> tuple[str, str]:
@@ -10,7 +12,7 @@ def apply_unified(patch: str, original: str) -> tuple[str, str]:
     # CRLF. Preserve homogeneous Windows newlines without fuzzy content matching.
     if "\r\n" in original and "\n" not in original.replace("\r\n", ""):
         patch = patch.replace("\r\n", "\n").replace("\n", "\r\n")
-    lines = patch.splitlines(keepends=True)
+    lines = io.StringIO(patch, newline="\n").readlines()
     if len(lines) < 3 or not lines[0].startswith("--- a/") or not lines[1].startswith("+++ b/"):
         raise ValueError("Use a single-file unified diff starting --- a/path and +++ b/path")
     old_name = lines[0][6:].rstrip("\r\n")
@@ -19,7 +21,7 @@ def apply_unified(patch: str, original: str) -> tuple[str, str]:
         raise ValueError(
             "Patch renames/deletions unsupported; use explicit rename_file/delete_file"
         )
-    source = original.splitlines(keepends=True)
+    source = io.StringIO(original, newline="\n").readlines()
     result = []
     cursor = 0
     index = 2
@@ -44,10 +46,8 @@ def apply_unified(patch: str, original: str) -> tuple[str, str]:
             if not line or line[0] not in " +-":
                 raise ValueError("Unsupported patch line")
             kind, content = line[0], line[1:]
-            if index + 1 < len(lines) and lines[index + 1].startswith(
-                "\\ No newline at end of file"
-            ):
-                content = content.rstrip("\r\n")
+            if index + 1 < len(lines) and lines[index + 1].rstrip("\r\n") == _NO_NEWLINE:
+                content = content.removesuffix("\r\n").removesuffix("\n")
                 index += 1
             if kind in " -":
                 if cursor >= len(source) or source[cursor] != content:

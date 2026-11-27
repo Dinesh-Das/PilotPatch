@@ -47,16 +47,18 @@ class CommandRunner:
         ):
             raise ValueError("Command must be a bounded, nonempty argv array")
         directory = self.repo.guard.resolve(cwd, directory=True)
-        preapproved = argv in self.repo.config.allowed_commands
-        if test_name is not None:
-            preapproved = self.repo.config.test_commands.get(test_name) == argv
+        approved_argv = (
+            argv in self.repo.config.allowed_commands
+            if test_name is None
+            else self.repo.config.test_commands.get(test_name) == argv
+        )
         if self.dry_run:
             return dict(executed=False, dry_run=True, argv=argv, exit_code=None)
         self.permissions.require(
             f"Run in {directory}: {subprocess.list2cmdline(argv)}?\n"
             "This executes local code with your user permissions.",
             command=True,
-            preapproved=preapproved,
+            preapproved=approved_argv and directory == self.repo.root,
         )
         actual = list(argv)
         executable = shutil.which(argv[0])
@@ -113,12 +115,19 @@ class CommandRunner:
             if not draining.done():
                 draining.cancel()
             await asyncio.gather(draining, return_exceptions=True)
+        limit = self.repo.config.max_output_bytes
+        truncated = total > limit or (timed_out and bool(output) and not output.endswith(b"\n"))
+        if truncated and not output.endswith(b"\n"):
+            # A clipped line can end midway through a value that redaction would
+            # recognize in full. Keep only complete lines before redacting.
+            del output[output.rfind(b"\n") + 1 :]
+        safe = redact(output.decode("utf-8", errors="replace")).encode()
         return dict(
             executed=True,
             argv=argv,
             cwd=cwd,
             exit_code=process.returncode,
-            output=redact(output.decode("utf-8", errors="replace")),
+            output=safe[:limit].decode("utf-8", errors="ignore"),
             timed_out=timed_out,
-            truncated=total > self.repo.config.max_output_bytes,
+            truncated=truncated or len(safe) > limit,
         )

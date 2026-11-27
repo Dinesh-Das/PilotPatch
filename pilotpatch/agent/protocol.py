@@ -62,8 +62,11 @@ def _unique_object(pairs):
 
 
 def parse_message(text: str, max_bytes: int = 100000) -> ToolCall | FinalAnswer:
-    if len(text.encode("utf-8")) > max_bytes:
-        raise ProtocolError("Response exceeds maximum bytes; request a smaller action")
+    try:
+        if len(text.encode("utf-8")) > max_bytes:
+            raise ProtocolError("Response exceeds maximum bytes; request a smaller action")
+    except UnicodeEncodeError as exc:
+        raise ProtocolError("Response is not valid UTF-8") from exc
     stripped = text.strip()
     fenced = re.fullmatch(r"```(?:json)?\s*\n([\s\S]*?)\n```", stripped)
     if fenced:
@@ -74,6 +77,9 @@ def parse_message(text: str, max_bytes: int = 100000) -> ToolCall | FinalAnswer:
             object_pairs_hook=_unique_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ProtocolError("Non-finite JSON number")),
         )
+        # JSON escapes can decode to lone surrogates and exponents can overflow to
+        # infinity. Reject values that cannot be sent or persisted as UTF-8 JSON.
+        json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
         return MESSAGE_ADAPTER.validate_python(data)
     except (ValueError, ValidationError, RecursionError) as exc:
         # Do not echo model/source content into diagnostics.

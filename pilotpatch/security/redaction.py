@@ -38,9 +38,19 @@ def redact_private_key_line(line: bytes, inside_key: bool) -> tuple[bytes, bool]
     return b"[REDACTED PRIVATE KEY]" + ending, inside_key
 
 
-def redact(text: str) -> str:
+def redact(text: str, *, preserve_lines: bool = False) -> str:
+    def replacement_with_lines(match, replacement):
+        safe = match.expand(replacement)
+        removed = match[0].count("\n") - safe.count("\n")
+        return safe + "\n" * removed
+
     for pattern, replacement in _PATTERNS:
-        text = pattern.sub(replacement, text)
+        if preserve_lines:
+            text = pattern.sub(
+                lambda match, value=replacement: replacement_with_lines(match, value), text
+            )
+        else:
+            text = pattern.sub(replacement, text)
     return text
 
 

@@ -59,7 +59,7 @@ def edit_request(task: str) -> bool:
         re.match(
             r"\s*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
             r"(?:make|polish|enhance|implement|redesign|refactor|fix|update|improve|"
-            r"change|add|remove|rewrite|replace|create|edit|adjust)\b",
+            r"change|add|remove|rewrite|replace|create|edit|adjust|optimi[sz]e)\b",
             task,
             re.I,
         )

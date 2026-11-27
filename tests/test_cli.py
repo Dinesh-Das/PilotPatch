@@ -64,6 +64,24 @@ def test_editor_registration_and_literal_prompt(tmp_path):
     assert not args.share_code
 
 
+async def test_resume_completed_task_is_local(tmp_path, monkeypatch):
+    from pilotpatch import cli
+    from pilotpatch.agent.state import SessionStore
+    from pilotpatch.config import Config
+
+    store = SessionStore(tmp_path / "home")
+    state = store.create(tmp_path / "removed-project", "Explain the project")
+    state.update(status="completed", final={"summary": "Previously completed"})
+    store.save(state)
+
+    def unexpected(*_):
+        pytest.fail("Completed resume should load only the saved local report")
+
+    monkeypatch.setattr(cli, "browser_provider", unexpected)
+    monkeypatch.setattr(cli.ui, "confirm", unexpected)
+    assert await cli._task(SimpleNamespace(), Config(), store, state, resume=True) == state["final"]
+
+
 @pytest.mark.parametrize(
     "decision",
     [

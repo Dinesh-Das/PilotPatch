@@ -9,7 +9,7 @@ from pilotpatch.agent.state import SessionStore
 from pilotpatch.config import Config
 from pilotpatch.security.permissions import Permissions
 from pilotpatch.tools.command_runner import CommandRunner
-from pilotpatch.tools.filesystem import FileTools
+from pilotpatch.tools.filesystem import FileTools, WriteOutcomeUnknown
 from pilotpatch.tools.registry import ToolRegistry
 from pilotpatch.tools.repository import Repository
 
@@ -67,6 +67,23 @@ async def test_multistep_edit_duplicate_receipt_and_verified_report(tmp_path):
         len(list((loop.store.directory(loop.state["id"]) / "backups").glob("*/manifest.json"))) == 1
     )
     assert loop.store.load(loop.state["id"])["status"] == "completed"
+
+
+async def test_failed_post_write_verification_keeps_pending_action(tmp_path, monkeypatch):
+    action = call("edit1", "write_file", path="hello.py", content="answer = 42\n")
+    loop = make_loop(tmp_path, [action])
+
+    def unavailable(_):
+        raise PermissionError("verification unreadable")
+
+    monkeypatch.setattr(loop.registry.files.repo, "raw", unavailable)
+    with pytest.raises(WriteOutcomeUnknown):
+        await loop.run()
+    saved = loop.store.load(loop.state["id"])
+    assert saved["status"] == "interrupted"
+    assert saved["pending"]["id"] == "edit1"
+    assert "edit1" not in saved["receipts"]
+    assert (tmp_path / "repo/hello.py").read_text() == "answer = 42\n"
 
 
 async def test_chat_followup_includes_prior_exchange_and_actual_edit_receipt(tmp_path):

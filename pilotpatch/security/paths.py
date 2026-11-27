@@ -83,10 +83,9 @@ class PathGuard:
         for part in parts:
             if (
                 part in {"", ".", ".."}
-                or ":" in part
                 or part.endswith((".", " "))
                 or RESERVED.match(part)
-                or any(ord(c) < 32 for c in part)
+                or any(ord(c) < 32 or c in '<>:"|?*' for c in part)
             ):
                 raise SafetyError("Unsafe or ambiguous path component")
             if part.lower() in EXCLUDED:
@@ -113,4 +112,10 @@ class PathGuard:
         resolved = lexical.resolve()
         if not resolved.is_relative_to(self.root) or resolved == self.root:
             raise SafetyError("Path escapes the repository")
+        if resolved != lexical:
+            canonical = resolved.relative_to(self.root)
+            if sensitive(canonical.as_posix()) or any(
+                part.lower() in EXCLUDED for part in canonical.parts
+            ):
+                raise SafetyError("Path resolves to an excluded repository file")
         return resolved

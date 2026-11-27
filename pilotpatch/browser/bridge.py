@@ -37,12 +37,17 @@ def pairing(home: Path, *, create=False) -> dict:
                 "Set up Copilot in VS Code or run 'pilotpatch connect' to prepare Edge pairing."
             )
         private_directory(home)
-        atomic_json(
-            path,
-            dict(
-                version=1, token=secrets.token_hex(32), port=DEFAULT_PORT, extension_id=EXTENSION_ID
-            ),
-        )
+        with suppress(FileExistsError):
+            atomic_json(
+                path,
+                dict(
+                    version=1,
+                    token=secrets.token_hex(32),
+                    port=DEFAULT_PORT,
+                    extension_id=EXTENSION_ID,
+                ),
+                exclusive=True,
+            )
     if path.stat().st_size > 4096:
         raise ProviderError("Invalid Edge pairing file; recreate it using connect")
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -78,7 +83,7 @@ class Bridge:
         self.nonces = set()
 
     async def open(self):
-        data = pairing(self.home, create=True)
+        data = pairing(self.home, create=self.port_override is not None)
         self.token = data["token"]
         try:
             self.lock.acquire()
@@ -337,6 +342,7 @@ class Bridge:
             ValueError,
             KeyError,
             TypeError,
+            RecursionError,
             InvalidTag,
             binascii.Error,
             UnicodeError,
