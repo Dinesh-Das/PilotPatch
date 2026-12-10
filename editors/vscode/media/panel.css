@@ -93,3 +93,7 @@ input[type="checkbox"] { margin: 0; accent-color: var(--link); }
 .review-clip { margin: 6px; }
 pre { font: var(--vscode-editor-font-size, 12px)/1.4 var(--vscode-editor-font-family, monospace); white-space: pre; overflow: auto; max-height: 40vh; padding: 8px; background: var(--vscode-textCodeBlock-background, #222); }
 @media (min-width: 600px) { body { max-width: 680px; padding: 24px; margin: auto; } }
+.context-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.attachments { margin: 0; padding: 0; list-style: none; }
+.attachments li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.attachments span, .source-location { overflow-wrap: anywhere; }

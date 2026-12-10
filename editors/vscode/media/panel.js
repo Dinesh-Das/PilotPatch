@@ -10,9 +10,10 @@
   let previousChat = '';
   let previousApproval;
   let selectedFiles = new Set();
+  let previousAttachments;
   const draft = api.getState();
   if (draft && typeof draft.prompt === 'string') prompt.value = draft.prompt.slice(0, 16000);
-  if (draft && ['approve', 'read-only', 'auto-edit'].includes(draft.mode)) mode.value = draft.mode;
+  if (draft && ['approve', 'plan', 'read-only', 'auto-edit'].includes(draft.mode)) mode.value = draft.mode;
   dryRun.checked = draft?.dryRun === true;
 
   function renderDraft() {
@@ -23,7 +24,9 @@
       state.operation === 'chat' ? 'Stop message' : 'Stop';
     element('run').disabled = state.busy || !state.workspace || !state.configured ||
       !state.trusted || state.remote || !prompt.value.trim();
-    element('mode-note').textContent = dryRun.checked ? 'Preview edits only. Commands will not run.' :
+    dryRun.disabled = state.busy || mode.value === 'plan';
+    element('mode-note').textContent = mode.value === 'plan' ? 'Explore the project and outline changes and verification.' :
+      dryRun.checked ? 'Preview edits only. Commands will not run.' :
       mode.value === 'read-only' ? 'Explore source only. Edits and commands are denied.' :
       mode.value === 'auto-edit' ? 'File edits apply automatically. Commands still need approval.' :
       'PilotPatch prepares the edits and presents one review before applying them.';
@@ -37,7 +40,8 @@
     if (element('run').disabled) return;
     element('run').disabled = true;
     submitted = {text: prompt.value, project: state.project, last: state.chat?.at(-1)?.id};
-    api.postMessage({type: 'chat', prompt: prompt.value, mode: mode.value, dryRun: dryRun.checked});
+    api.postMessage({type: 'chat', prompt: prompt.value, mode: mode.value,
+      dryRun: mode.value !== 'plan' && dryRun.checked});
   }
 
   function add(parent, tag, text, style) {
@@ -46,6 +50,30 @@
     if (style) node.className = style;
     parent.append(node);
     return node;
+  }
+
+  function attachmentLabel({path, start, end}) {
+    return start ? `${path}:${start}${start === end ? '' : `–${end}`}` : path;
+  }
+
+  function renderAttachments() {
+    const list = element('attachments');
+    const attachments = state.attachments || [];
+    const snapshot = JSON.stringify([attachments, state.busy]);
+    if (snapshot === previousAttachments) return;
+    previousAttachments = snapshot;
+    list.hidden = !attachments.length;
+    list.replaceChildren();
+    for (const [file, attachment] of attachments.entries()) {
+      const label = attachmentLabel(attachment);
+      const item = add(list, 'li', '');
+      add(item, 'span', label);
+      const remove = add(item, 'button', 'Remove', 'text-button');
+      remove.type = 'button';
+      remove.disabled = state.busy;
+      remove.setAttribute('aria-label', `Remove ${label}`);
+      remove.addEventListener('click', () => api.postMessage({type: 'detach', file}));
+    }
   }
 
   function inline(parent, text) {
@@ -190,8 +218,11 @@
       const row = add(log, 'article', '', 'turn');
       add(row, 'strong', 'You');
       add(row, 'p', turn.user, 'utterance user-text');
+      if (turn.attachments?.length) {
+        add(row, 'p', `Attached ${turn.attachments.map(attachmentLabel).join(', ')}`, 'subtle');
+      }
       if (turn.reply) {
-        add(row, 'strong', 'Copilot');
+        add(row, 'strong', turn.plan ? 'Copilot plan' : 'Copilot');
         markdown(add(row, 'div', '', 'utterance reply'), turn.reply);
       }
       if (turn.audit) {
@@ -219,12 +250,23 @@
         applied: 'Changes applied', partially_applied: 'Selected changes applied',
         no_draft: 'No changes drafted'}[turn.reviewStatus];
       if (reviewStatus) add(row, 'p', reviewStatus, 'review-status');
-      if (turn.files?.length || turn.proposed?.length || turn.checks?.length || turn.skippedChecks?.length ||
+      if (turn.locations?.length || turn.files?.length || turn.proposed?.length || turn.checks?.length || turn.skippedChecks?.length ||
           turn.checkErrors?.length || turn.notes?.length || turn.previews?.length || turn.dryRun) {
         const details = add(row, 'details', '');
-        if (turn.error && turn.files?.length) details.open = true;
+        if ((turn.error && turn.files?.length) || turn.checks?.some(check => check.timed_out || check.exit_code !== 0) ||
+            turn.checkErrors?.length) details.open = true;
         add(details, 'summary', turn.dryRun ? 'Preview and details' : 'Changes and details');
-        for (const file of turn.files || []) add(details, 'p', `Changed ${file}`);
+        if (turn.locations?.length) {
+          for (const [file, location] of turn.locations.entries()) {
+            const label = `${location.path}${location.line ? `:${location.line}` : ''}`;
+            const item = add(details, 'p', `${location.changed ? 'Changed' : 'Inspected'} `);
+            const button = add(item, 'button', label, 'text-button source-location');
+            button.type = 'button';
+            button.addEventListener('click', () => api.postMessage({type: 'open-source', id: turn.id, file}));
+          }
+        } else {
+          for (const file of turn.files || []) add(details, 'p', `Changed ${file}`);
+        }
         if (turn.reviewStatus === 'preview' && !turn.reviewFiles) {
           for (const file of turn.proposed || []) add(details, 'p', `Proposed ${file}`);
         }
@@ -303,7 +345,8 @@
   });
   for (const input of [prompt, mode, dryRun]) input.addEventListener('input', renderDraft);
   for (const id of ['login', 'probe', 'doctor', 'workspace', 'open-folder',
-    'stop', 'configure', 'use-setup-python', 'copy-extension', 'copy-pairing', 'clear-chat']) {
+    'stop', 'configure', 'use-setup-python', 'copy-extension', 'copy-pairing', 'clear-chat',
+    'attach-active', 'attach-files']) {
     element(id).addEventListener('click', () => send(id));
   }
   element('connect').addEventListener('click', () => send('edge-setup'));
@@ -351,8 +394,10 @@
     element('stop').disabled = state.phase === 'preparing' || state.phase === 'stopping';
     renderChat(state.chat || [], canRun);
     renderApproval(state.approval, canRun);
+    renderAttachments();
     for (const id of ['connect', 'login', 'probe', 'doctor', 'workspace', 'settings',
-      'configure', 'mode', 'dry-run', 'repair', 'retest', 'open-folder', 'copy-extension', 'copy-pairing']) {
+      'configure', 'mode', 'dry-run', 'repair', 'retest', 'open-folder', 'copy-extension', 'copy-pairing',
+      'attach-active', 'attach-files']) {
       element(id).disabled = state.busy;
     }
     const list = element('activity');

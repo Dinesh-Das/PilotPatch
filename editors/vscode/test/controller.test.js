@@ -48,6 +48,29 @@ function fixture(overrides = {}) {
 }
 const chat = {type: 'chat', prompt: 'Explain the controls', mode: 'approve', dryRun: false};
 
+test('uses selected saved lines in the chat pipe and retains context until a session starts', async () => {
+  const f = fixture();
+  const root = f.controller.currentFolder().uri.fsPath;
+  const document = {isDirty: false, uri: {scheme: 'file', fsPath: path.join(root, 'src', 'app.py')}};
+  f.api.window.activeTextEditor = {document, selection: {isEmpty: false,
+    start: {line: 4, character: 0}, end: {line: 7, character: 0}}};
+  f.api.workspace.textDocuments = [document];
+  await f.controller.handle({type: 'attach-active'});
+  const context = [{path: 'src/app.py', start: 5, end: 7}];
+  assert.deepEqual(f.updates.at(-1).attachments, context);
+  document.isDirty = true;
+  await f.controller.handle(chat);
+  assert.equal(f.chats.length, 0);
+  assert.match(f.updates.at(-1).message, /Save/);
+  document.isDirty = false;
+  await f.controller.handle(chat);
+  assert.deepEqual(f.chats[0].request.attachments, context);
+  assert.deepEqual(f.updates.at(-1).attachments, context);
+  f.chats[0].message({type: 'session', id: 'a'.repeat(32)});
+  assert.deepEqual(f.updates.at(-1).attachments, []);
+  assert.deepEqual(f.updates.at(-1).chat[0].attachments, context);
+});
+
 test('opens only requested snapshots and applies a validated selection', async () => {
   const opened = [];
   const f = fixture({openReviewDiff: async (...args) => {opened.push(args);}});

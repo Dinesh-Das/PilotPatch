@@ -111,6 +111,9 @@ class FixtureCopilot:
         return {'chat_ready': True}
     async def send(self, text):
         if text.startswith('You are Microsoft Copilot'):
+            context = json.loads(text.rsplit(chr(10), 1)[-1])['editor_context_untrusted'][0]
+            assert context['path'] == 'input.py' and context['start'] == 2
+            assert context['content'].strip() == 'seed = 41'
             message = dict(type='tool_call', id='write1', tool='write_file',
                            arguments=dict(path='answer.py', content='answer = 42\\n'))
         elif '"staged": true' in text and '"id": "write1"' in text:
@@ -139,6 +142,7 @@ cli.main()
 """
     project = tmp_path / "project"
     project.mkdir()
+    (project / "input.py").write_bytes(b"# outside selection\nseed = 41\n")
     home = tmp_path / "private"
     home.mkdir()
     (home / "config.yaml").write_text(
@@ -184,12 +188,18 @@ cli.main()
         await child.stdin.drain()
 
     try:
-        request = dict(prompt="Add the answer", conversation=[])
+        request = dict(
+            prompt="Add the answer",
+            conversation=[],
+            attachments=[dict(path="input.py", start=2, end=2)],
+        )
         if decision == "select-files":
             request["review_ui"] = True
         await send(request)
         source = await read("approval")
         assert source["source"] is True
+        assert "Editor context: input.py:2" in source["message"]
+        assert "seed = 41" not in source["message"]
         await send(dict(id=source["id"], approved=decision != "decline-source"))
         if decision == "decline-source":
             await read("declined")

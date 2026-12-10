@@ -2,7 +2,7 @@
   "name": "pilotpatch",
   "displayName": "PilotPatch",
   "description": "Chat about your workspace and review changes from Microsoft Copilot Web.",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "publisher": "pilotpatch-local",
   "license": "MIT",
   "repository": {
@@ -27,12 +27,15 @@
     }}],
     "commands": [
       {"command": "pilotpatch.open", "title": "PilotPatch: Open Chat"},
+      {"command": "pilotpatch.attachActive", "title": "PilotPatch: Attach File or Selection"},
       {"command": "pilotpatch.configure", "title": "PilotPatch: Select Backend Python"},
       {"command": "pilotpatch.connect", "title": "PilotPatch: Open Edge Setup"},
       {"command": "pilotpatch.login", "title": "PilotPatch: Sign In to Microsoft Copilot"},
       {"command": "pilotpatch.probe", "title": "PilotPatch: Test Copilot Connection"},
       {"command": "pilotpatch.doctor", "title": "PilotPatch: Check Setup"}
     ],
+    "menus": {"editor/context": [{"command": "pilotpatch.attachActive",
+      "when": "resourceScheme == file && isWorkspaceTrusted", "group": "navigation"}]},
     "viewsContainers": {"activitybar": [{"id": "pilotpatch", "title": "PilotPatch", "icon": "media/pilotpatch.svg"}]},
     "views": {"pilotpatch": [{"id": "pilotpatch.promptView", "name": "Chat with your project", "type": "webview"}]},
     "configuration": {

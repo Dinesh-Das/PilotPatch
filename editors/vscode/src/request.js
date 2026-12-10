@@ -1,8 +1,9 @@
 'use strict';
 const path = require('node:path');
 const actions = new Set(['ready', 'configure', 'use-setup-python', 'workspace', 'open-folder', 'stop',
-  'connect', 'edge-setup', 'login', 'probe', 'doctor', 'history', 'copy-extension', 'copy-pairing', 'clear-chat']);
-const modes = new Set(['approve', 'read-only', 'auto-edit']);
+  'connect', 'edge-setup', 'login', 'probe', 'doctor', 'history', 'copy-extension', 'copy-pairing',
+  'clear-chat', 'attach-active', 'attach-files']);
+const modes = new Set(['approve', 'read-only', 'auto-edit', 'plan']);
 const reviewId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 const fileId = value => Number.isInteger(value) && value >= 0 && value < 1000;
 
@@ -21,6 +22,13 @@ function parseRequest(input) {
       throw new Error('Invalid approval decision.');
     }
     return {type: input.type, id: input.id, approved: input.approved};
+  }
+  if (input.type === 'detach' && Object.keys(input).length === 2 && fileId(input.file) && input.file < 5) {
+    return {type: input.type, file: input.file};
+  }
+  if (input.type === 'open-source' && Object.keys(input).length === 3 &&
+      reviewId(input.id) && fileId(input.file)) {
+    return {type: input.type, id: input.id, file: input.file};
   }
   if (input.type === 'review-open' || input.type === 'review-apply') {
     if (Object.keys(input).length === 3 && reviewId(input.id)) {
@@ -47,7 +55,7 @@ function buildInvocation(executable, project, request) {
   // the backend before its consent and permission checks run.
   const args = ['-I', '-m', 'pilotpatch', '--project', project];
   if (request.type === 'chat') {
-    args.push('--mode', request.mode);
+    args.push('--mode', request.mode === 'plan' ? 'read-only' : request.mode);
     if (request.dryRun) args.push('--dry-run');
     args.push('editor-chat');
   } else if (request.type === 'edge-setup') {

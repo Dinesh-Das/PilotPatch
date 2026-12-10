@@ -94,6 +94,42 @@ async def test_panel_empty_setup_then_keyboard_submission(editor_panel):
 
 
 @pytest.mark.browser
+async def test_panel_attaches_editor_context_and_links_to_recorded_source(editor_panel):
+    page, _ = editor_panel
+    await publish(page)
+    await page.get_by_role("button", name="Attach active editor").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == {"type": "attach-active"}
+    attachment = dict(path="src/app.py", start=3, end=7)
+    await publish(page, attachments=[attachment])
+    await page.get_by_role("button", name="Remove src/app.py:3–7").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == {"type": "detach", "file": 0}
+    await page.get_by_text("Permissions and preview", exact=True).click()
+    await page.get_by_label("Permissions").select_option("plan")
+    await page.get_by_label("Ask a question or request a change").fill("Plan this change")
+    await page.get_by_role("button", name="Send", exact=True).click()
+    message = await page.evaluate("window.panelMessages.at(-1)")
+    assert message == dict(type="chat", prompt="Plan this change", mode="plan", dryRun=False)
+    identifier = "a" * 32
+    await publish(
+        page,
+        chat=[
+            dict(
+                id=identifier,
+                user="Check this",
+                reply="A check failed.",
+                locations=[dict(path="src/app.py", line=3)],
+                checks=[dict(exit_code=1, name="unit", output="Assertion failed")],
+            )
+        ],
+    )
+    assert await page.get_by_text("Assertion failed", exact=True).is_visible()
+    await page.get_by_role("button", name="src/app.py:3").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == dict(
+        type="open-source", id=identifier, file=0
+    )
+
+
+@pytest.mark.browser
 async def test_panel_safe_text_running_stop_and_error_states(editor_panel):
     page, _ = editor_panel
     await publish(page)

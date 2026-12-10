@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.5 — 2026-12-11
+
+- Attach saved workspace files or editor selections to a chat message.
+- Outline changes in read-only Plan mode before asking PilotPatch to implement them.
+- Jump from a reply to inspected and changed files, and see failed check output.
+
 ## 0.5.4 — 2026-11-26
 
 - Require the selected Edge tab to match the configured personal or work Copilot destination.

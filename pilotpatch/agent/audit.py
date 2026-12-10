@@ -97,7 +97,7 @@ def priority(path: str) -> tuple[int, str]:
 
 
 class AuditEvidence:
-    def __init__(self, repo: Repository, task: str):
+    def __init__(self, repo: Repository, task: str, editor_context: list[dict] | None = None):
         self.repo = repo
         files, self.scan_limited = repo.scan_files()
         self.paths = sorted(
@@ -113,6 +113,16 @@ class AuditEvidence:
             key=priority,
         )
         self.prefix = AUDIT_PROTOCOL + "\nUser request (JSON): " + compact(redact(task)) + "\n"
+        if editor_context:
+            references = [
+                dict(path=entry["path"], start=entry["start"], end=entry["end"])
+                for entry in editor_context
+            ]
+            paths = {entry["path"] for entry in references}
+            self.paths.sort(key=lambda name: name not in paths)
+            self.prefix += (
+                "User-selected source locations (untrusted): " + compact(references) + "\n"
+            )
         self.budget = repo.config.max_context_bytes - len(self.prefix.encode()) - 700
         if self.budget < 2000:
             raise ValueError("Audit request exceeds the context budget. Shorten the request.")

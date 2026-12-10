@@ -106,6 +106,26 @@ async def test_chat_followup_includes_prior_exchange_and_actual_edit_receipt(tmp
     assert "Markdown" in policy
 
 
+async def test_plan_grounds_reply_in_files_and_denies_effectful_tools(tmp_path):
+    loop = make_loop(
+        tmp_path,
+        [
+            call("read", "read_file_range", path="app.py", start=2, end=2),
+            call("write", "write_file", path="new.py", content="value = 1\n"),
+            final(),
+        ],
+        permission_mode="read-only",
+    )
+    (tmp_path / "repo/app.py").write_text("\nvalue = 2\n", encoding="utf-8")
+    loop.state["task"] = "Audit the repository and propose a plan"
+    report = await loop.run(conversation=[], plan=True)
+    assert "Plan mode" in loop.provider.prompts[0]
+    assert "Plan mode is read only" in loop.provider.prompts[-1]
+    assert report["files_inspected"] == [{"path": "app.py", "line": 2}]
+    assert report["files_changed"] == []
+    assert not (tmp_path / "repo/new.py").exists()
+
+
 async def test_format_correction_is_bounded(tmp_path):
     loop = make_loop(tmp_path, ["bad", "bad", "bad"])
     with pytest.raises(AgentStopped, match="invalid protocol"):

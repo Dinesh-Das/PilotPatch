@@ -41,6 +41,35 @@ class AgentLoop:
         self.event = event
         self.review = review
 
+    def _inspected_files(self) -> list[dict]:
+        files = {}
+        changed = set(self.state["changes"])
+        for receipt in self.state["receipts"].values():
+            result = receipt["result"]
+            if not result["success"]:
+                continue
+            data = result["result"]
+            match result["tool"]:
+                case "read_file" | "read_file_range":
+                    entries = [data]
+                case "read_files":
+                    entries = data["files"]
+                case "search_content":
+                    entries = data["matches"]
+                case _:
+                    continue
+            for entry in entries:
+                path = entry["path"]
+                if path in changed or not ("content" in entry or "text" in entry):
+                    continue
+                line = entry.get("start", entry.get("line"))
+                if path in files:
+                    if line and "line" not in files[path]:
+                        files[path]["line"] = line
+                elif len(files) < 12:
+                    files[path] = dict(path=path, **({"line": line} if line else {}))
+        return list(files.values())
+
     def finish(self, answer: FinalAnswer, **details) -> dict:
         state = self.state
         checks = [
@@ -52,6 +81,7 @@ class AgentLoop:
         report = dict(
             copilot=redact_value(answer.model_dump()),
             files_changed=list(dict.fromkeys(state["changes"])),
+            files_inspected=self._inspected_files(),
             checks=checks,
             dry_run=state["dry_run"],
             reasoning_mode=getattr(self.provider, "reasoning_mode", None),
@@ -68,6 +98,9 @@ class AgentLoop:
         check = {
             key: result.get(key) for key in ("argv", "cwd", "exit_code", "timed_out", "truncated")
         }
+        failed = check["exit_code"] != 0 or check["timed_out"]
+        if failed:
+            check["output"] = result.get("output", "")[:3000]
         self.state["checks"].append(
             redact_value(dict(check, change_count=len(self.state["changes"]), **details))
         )
@@ -89,10 +122,7 @@ class AgentLoop:
             if result["success"]:
                 actual = result["result"]
                 if actual.get("executed"):
-                    failed = actual["exit_code"] != 0 or actual["timed_out"]
-                    self._record_check(
-                        actual, name=name, output=actual["output"][:3000] if failed else ""
-                    )
+                    self._record_check(actual, name=name)
             else:
                 review.setdefault("check_errors", []).append(dict(name=name, **result["error"]))
             state["receipts"][action.id]["result"] = redact_value(result)
@@ -108,6 +138,8 @@ class AgentLoop:
         resume: bool = False,
         resolve_pending: bool = False,
         conversation: list[dict] | None = None,
+        editor_context: list[dict] | None = None,
+        plan: bool = False,
     ) -> dict:
         state = self.state
         if state["status"] == "completed":
@@ -141,17 +173,19 @@ class AgentLoop:
             state["pending"] = None
             self.store.save(state)
         audit = (
-            AuditEvidence(self.registry.files.repo, state["task"])
-            if audit_request(state["task"])
+            AuditEvidence(self.registry.files.repo, state["task"], editor_context)
+            if not plan and audit_request(state["task"])
             else None
         )
         if audit:
             prompt = audit.next_prompt()
         else:
             prompt = (
-                self.context.resume(state)
+                self.context.resume(state, plan=plan)
                 if resume
-                else self.context.initial(state["task"], conversation)
+                else self.context.initial(
+                    state["task"], conversation, editor_context=editor_context, plan=plan
+                )
             )
         counts = Counter(r["fingerprint"] for r in state["receipts"].values())
         corrections = 0
@@ -213,7 +247,11 @@ class AgentLoop:
                         prompt = self.context.result(recent, reminder=reminder)
                     else:
                         prompt = self.context.initial(
-                            state["task"], conversation, reminder=reminder
+                            state["task"],
+                            conversation,
+                            reminder=reminder,
+                            editor_context=editor_context,
+                            plan=plan,
                         )
                     self.store.save(state)
                     continue
@@ -273,7 +311,11 @@ class AgentLoop:
                             prompt = self.context.result(recent, reminder=reminder)
                         else:
                             prompt = self.context.initial(
-                                state["task"], conversation, reminder=reminder
+                                state["task"],
+                                conversation,
+                                reminder=reminder,
+                                editor_context=editor_context,
+                                plan=plan,
                             )
                         continue
                     review = await self.review(action.summary) if self.review else {}
@@ -301,13 +343,18 @@ class AgentLoop:
                     self.store.save(state)
                     self.event(f"[{state['steps']}] Copilot requested {action.tool}")
                     self.store.audit(state, "tool_started", id=action.id, tool=action.tool)
-                    if audit and action.tool in EFFECTS:
+                    if (audit or plan) and action.tool in EFFECTS:
                         result = dict(
                             type="tool_result",
                             id=action.id,
                             tool=action.tool,
                             success=False,
-                            error=dict(code="PermissionError", message="This audit is read only."),
+                            error=dict(
+                                code="PermissionError",
+                                message="Plan mode is read only."
+                                if plan
+                                else "This audit is read only.",
+                            ),
                         )
                     else:
                         result = await self.registry.execute(action)

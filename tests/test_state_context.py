@@ -70,6 +70,27 @@ def test_escaped_unicode_truncation_stays_valid_and_bounded():
     assert json.loads(result)["truncated"] is True
 
 
+def test_editor_selection_is_sent_as_bounded_repository_evidence(tmp_path):
+    from pilotpatch.ui.editor import ChatRequest
+
+    (tmp_path / "arbitrary.py").write_bytes(b"outside\nvalue = 42\noutside\n")
+    request = ChatRequest.model_validate(
+        dict(
+            prompt="Explain this",
+            conversation=[],
+            attachments=[dict(path="arbitrary.py", start=2, end=2)],
+        )
+    )
+    repo = Repository(tmp_path, Config(max_context_bytes=12000))
+    context = request.read_attachments(repo)
+    prompt = ContextBuilder(repo).initial(request.prompt, [], editor_context=context)
+    payload = json.loads(prompt.rsplit("\n", 1)[-1])
+    assert payload["editor_context_untrusted"] == [
+        dict(path="arbitrary.py", start=2, end=2, content="value = 42\n", clipped=False)
+    ]
+    assert len(prompt.encode()) <= 12000
+
+
 def test_resume_preserves_continuation_instructions_under_context_limit(tmp_path):
     base = ContextBuilder(Repository(tmp_path, Config(max_context_bytes=12000)))
     task = "Continue the task " + "x" * (

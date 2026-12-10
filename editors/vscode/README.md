@@ -33,12 +33,25 @@ Read the full setup guide for troubleshooting, managed laptop checks and CLI usa
 
 ## Chat controls
 
+Use **Attach active editor** to add the saved file or selected lines, and **Attach files**
+to choose other files in the current project. You can also right-click a selection and choose
+**PilotPatch: Attach File or Selection**. Save the file first. PilotPatch shows the attachments
+in the source-sharing confirmation and supplies bounded, redacted excerpts after approval.
+The agent can request additional project context through the usual tools. For repository-wide
+audits, attachments identify which eligible files the audit should inspect first.
+
+Choose **Plan** under **Permissions and preview** to have Copilot inspect the project and
+outline an implementation and verification steps. To implement the plan, switch to
+**Review and apply** and send a follow-up in the same conversation.
+
 **Review and apply** is the default under **Permissions and preview**. Copilot requests
 local reads and edits as it works. When the draft is ready, expand each file to see
 highlighted lines or use **Open diff** for the native editor comparison. Choose
 which files to apply, or click **Discard draft**. Linked rename paths stay together.
 Run verification after applying the selected edits. **Preview only** shows per-file
-diffs for inspection. **Change project** appears
+diffs for inspection. **Changes and details** links to changed files and files inspected through
+repository tools. Failed checks expand this section and show a bounded excerpt of their output.
+**Change project** appears
 in multi-root workspaces. **Stop message** stops the active turn. Inspect Edge and
 your project before retrying an interrupted turn.
 

@@ -8,10 +8,11 @@ from queue import Queue
 from threading import Thread
 from uuid import uuid4
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from pilotpatch.agent.protocol import StrictModel
-from pilotpatch.security.redaction import redact_value
+from pilotpatch.security.redaction import redact, redact_value
+from pilotpatch.tools.repository import Repository
 from pilotpatch.tools.review import Change, review_entries
 
 
@@ -21,10 +22,59 @@ class Exchange(StrictModel):
     changed_files: list[str] = Field(max_length=500)
 
 
+class Attachment(StrictModel):
+    path: str = Field(min_length=1, max_length=512)
+    start: int | None = Field(default=None, ge=1, le=100000)
+    end: int | None = Field(default=None, ge=1, le=100000)
+
+    @model_validator(mode="after")
+    def validate_range(self):
+        if (self.start is None) != (self.end is None) or (
+            self.start is not None and not 0 <= self.end - self.start < 200
+        ):
+            raise ValueError("Select up to 200 consecutive source lines")
+        return self
+
+    def label(self) -> str:
+        if self.start is None:
+            return self.path
+        suffix = f"–{self.end}" if self.start != self.end else ""
+        return f"{self.path}:{self.start}{suffix}"
+
+
 class ChatRequest(StrictModel):
     prompt: str = Field(min_length=1, max_length=16000)
     conversation: list[Exchange] = Field(max_length=8)
     review_ui: bool = False
+    plan: bool = False
+    attachments: list[Attachment] = Field(default_factory=list, max_length=5)
+
+    def validate_attachments(self, repo: Repository):
+        for item in self.attachments:
+            if redact(item.path) != item.path or not repo.guard.resolve(item.path).is_file():
+                raise ValueError("Attach an eligible local file in the selected project")
+
+    def read_attachments(self, repo: Repository) -> list[dict]:
+        evidence = []
+        for item in self.attachments:
+            start, end = item.start or 1, item.end or 80
+            try:
+                content = repo.read_range(item.path, start, end)["content"]
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"Cannot read the saved attachment {item.label()}") from exc
+            if item.start is not None and len(content.splitlines()) < end - start + 1:
+                raise ValueError(f"The saved selection changed. Attach {item.path} again")
+            raw = content.encode("utf-8")
+            evidence.append(
+                dict(
+                    path=item.path,
+                    start=start,
+                    end=end,
+                    content=raw[:1800].decode(errors="ignore"),
+                    clipped=len(raw) > 1800,
+                )
+            )
+        return evidence
 
 
 class EditorConsole:

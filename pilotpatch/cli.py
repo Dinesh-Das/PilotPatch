@@ -123,7 +123,9 @@ def _consent(args, config, confirm, *, audit=False):
         )
 
 
-async def _task(args, config, store, state, *, resume=False, output=ui, conversation=None):
+async def _task(
+    args, config, store, state, *, resume=False, output=ui, conversation=None, editor_context=None
+):
     permissions = Permissions(config.permission_mode, output.confirm)
     session_dir = store.directory(state["id"])
     lock = store.task_lock(state["id"])
@@ -193,8 +195,11 @@ async def _task(args, config, store, state, *, resume=False, output=ui, conversa
                     return state["final"]
                 if state.get("copilot_surface", "personal") != config.copilot_surface:
                     raise ValueError("Resume with the original copilot_surface or start a new task")
+            plan = state.get("editor_plan", False)
+            if plan and config.permission_mode != "read-only":
+                raise ValueError("Resume this plan with --mode read-only")
             if output is ui:
-                _consent(args, config, ui.confirm, audit=audit_request(state["task"]))
+                _consent(args, config, ui.confirm, audit=not plan and audit_request(state["task"]))
                 ui.banner(state["project"], config.copilot_destination)
                 ui.event(f"Session: {state['id']}")
             repo = Repository(Path(state["project"]), config)
@@ -242,6 +247,8 @@ async def _task(args, config, store, state, *, resume=False, output=ui, conversa
                 resume=resume,
                 resolve_pending=args.resolve_pending == "skip",
                 conversation=conversation,
+                editor_context=editor_context,
+                plan=plan,
             )
     except Timeout as exc:
         raise RuntimeError("This task is already running in another process") from exc
@@ -268,22 +275,34 @@ async def _editor_chat(args, config, store) -> int:
         if args.arguments or args.share_code:
             raise ValueError("Editor messages and source approvals must come from the editor")
         request = output.start()
+        if request.plan and (config.permission_mode != "read-only" or args.dry_run):
+            raise ValueError("Plan mode requires read-only permissions")
+        repo = Repository(args.project, config)
+        request.validate_attachments(repo)
         audit_scope = (
             " Eligible source, tests and configuration will be shared in successive audit batches."
-            if audit_request(request.prompt)
+            if not request.plan and audit_request(request.prompt)
+            else ""
+        )
+        attachment_scope = (
+            "\n\nEditor context: " + ", ".join(item.label() for item in request.attachments)
+            if request.attachments
             else ""
         )
         if not output.confirm(
             "Send your message, recent conversation, selected project files, instructions and "
             f"tool results to {config.copilot_destination}? Confirm your organization permits "
             "sharing with this destination and the account in the selected Edge chat."
-            + audit_scope,
+            + audit_scope
+            + attachment_scope,
             source=True,
         ):
             output.emit("declined", message="Message was not sent. Source sharing was declined.")
             return 0
-        Repository(args.project, config)
+        editor_context = request.read_attachments(repo)
         state = store.create(args.project, request.prompt, args.dry_run)
+        if request.plan:
+            state["editor_plan"] = True
         state["editor_review"] = config.permission_mode == "approve" or (
             args.dry_run and config.permission_mode != "read-only"
         )
@@ -296,6 +315,7 @@ async def _editor_chat(args, config, store) -> int:
             state,
             output=output,
             conversation=[exchange.model_dump() for exchange in request.conversation],
+            editor_context=editor_context,
         )
         output.emit("reply", result=result)
         return 0

@@ -84,9 +84,15 @@ function renderPanel(webview, extensionUri, Uri) {
     <label for="prompt">Ask a question or request a change</label>
     <textarea id="prompt" rows="3" maxlength="16000" spellcheck="false" placeholder="How does this project work?" aria-describedby="prompt-help"></textarea>
     <div class="composer-footer"><span id="prompt-help">Ctrl / ⌘ + Enter to send</span><span id="counter">0 / 16,000</span></div>
+    <div class="context-actions">
+      <button id="attach-active" type="button" class="text-button">Attach active editor</button>
+      <button id="attach-files" type="button" class="text-button">Attach files</button>
+    </div>
+    <ul id="attachments" class="attachments" aria-label="Attached editor context" hidden></ul>
     <details class="task-options"><summary>Permissions and preview</summary><div class="options">
       <div class="mode"><label for="mode">Permissions</label><select id="mode">
-        <option value="approve">Review and apply</option><option value="read-only">Read only</option>
+        <option value="approve">Review and apply</option><option value="plan">Plan</option>
+        <option value="read-only">Read only</option>
         <option value="auto-edit">Auto-edit files</option></select></div>
       <label class="checkbox"><input id="dry-run" type="checkbox"> Preview only</label>
     </div>

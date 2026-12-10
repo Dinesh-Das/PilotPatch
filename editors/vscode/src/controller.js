@@ -9,6 +9,15 @@ const {promisify} = require('node:util');
 const {parseRequest, buildInvocation} = require('./request');
 const {startChat} = require('./chat');
 const execute = promisify(execFile);
+const normalized = value => process.platform === 'win32' ? path.normalize(value).toLowerCase() : path.normalize(value);
+
+function relativeFile(root, filename) {
+  const relative = path.relative(root, filename);
+  if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) {
+    throw new Error('Choose a file inside the selected project.');
+  }
+  return relative.split(path.sep).join('/');
+}
 
 class Controller {
   constructor(vscode, notify, home = path.join(process.env.LOCALAPPDATA ||
@@ -20,6 +29,7 @@ class Controller {
     this.folder = undefined;
     this.active = undefined;
     this.chats = new Map();
+    this.attachments = new Map();
     this.launchChat = launchChat;
     this.openReviewDiff = openReviewDiff;
     this.state = {phase: 'idle', message: '', busy: false, prepared: false, verified: false, activity: []};
@@ -71,6 +81,7 @@ class Controller {
     this.notify({...this.state, workspace: folder?.name || '', project: folder?.uri.fsPath || '',
       operation: this.active?.type,
       chat: this.chats.get(key) || [], approval: this.active?.key === key ? this.active?.approval : undefined,
+      attachments: this.attachments.get(key) || [],
       multiRoot: (this.vscode.workspace.workspaceFolders || []).length > 1,
       configured: Boolean(configured || registered), trusted: this.vscode.workspace.isTrusted,
       backendOverride: Boolean(configured && registered && path.relative(configured, registered)),
@@ -136,12 +147,102 @@ class Controller {
     return selected?.folder;
   }
 
+  requireLocalFolder() {
+    const folder = this.currentFolder();
+    if (!this.vscode.workspace.isTrusted || this.vscode.env.remoteName || folder?.uri.scheme !== 'file') {
+      throw new Error('Open a trusted local project first.');
+    }
+    return folder;
+  }
+
+  dirtyFiles() {
+    return new Set((this.vscode.workspace.textDocuments || [])
+      .filter(document => document.isDirty && document.uri.scheme === 'file')
+      .map(document => normalized(document.uri.fsPath)));
+  }
+
+  async attach(type, file) {
+    if (this.state.busy) throw new Error('Wait for the current message before changing attachments.');
+    const folder = this.requireLocalFolder();
+    const key = folder.uri.toString();
+    const previous = this.attachments.get(key) || [];
+    if (type === 'detach') {
+      this.attachments.set(key, previous.filter((_, index) => index !== file));
+    } else {
+      const {window} = this.vscode;
+      const editor = type === 'attach-active' ? window.activeTextEditor : undefined;
+      if (type === 'attach-active' && !editor) throw new Error('Open a saved source file in the editor first.');
+      const uris = editor ? [editor.document.uri] : await window.showOpenDialog({
+        title: 'Attach files from the selected project', openLabel: 'Attach', canSelectMany: true,
+        canSelectFolders: false, defaultUri: folder.uri,
+      });
+      if (!uris?.length) return false;
+      if (this.state.busy || this.currentFolder()?.uri.toString() !== key) {
+        throw new Error('The composer changed. Select files again in the intended project.');
+      }
+      const selection = editor?.selection;
+      const range = selection && !selection.isEmpty ? {
+        start: selection.start.line + 1,
+        end: selection.end.line + Number(selection.end.character > 0),
+      } : {};
+      if (range.end > 100000 || range.end - range.start >= 200) {
+        throw new Error('Select up to 200 lines within the first 100,000 lines, or attach the file.');
+      }
+      const dirty = this.dirtyFiles();
+      const next = [...(this.attachments.get(key) || [])];
+      for (const uri of uris) {
+        if (uri.scheme !== 'file') throw new Error('Attach a saved local file.');
+        const name = relativeFile(folder.uri.fsPath, uri.fsPath);
+        if (name.length > 512) throw new Error('The attachment path is too long.');
+        if (editor?.document.isDirty || dirty.has(normalized(uri.fsPath))) {
+          throw new Error(`Save ${name} before attaching it.`);
+        }
+        if (!next.some(item => item.path === name && item.start === range.start && item.end === range.end)) {
+          next.push({path: name, ...range});
+        }
+      }
+      if (next.length > 5) throw new Error('Attach up to five files or selections per message.');
+      this.attachments.set(key, next);
+    }
+    this.state.error = undefined;
+    if (this.state.phase === 'error') this.update('idle', '', false);
+    else this.publish();
+    return true;
+  }
+
+  async openSource({id, file}) {
+    const folder = this.requireLocalFolder();
+    const turn = this.chats.get(folder.uri.toString())?.find(item => item.id === id);
+    const source = turn?.locations?.[file];
+    if (!source) return;
+    const name = source.path;
+    if (typeof name !== 'string' || name.split('/').some(part =>
+      !part || part === '.' || part === '..' || /[\\:\x00-\x1f]/.test(part))) return;
+    const root = await fs.realpath(folder.uri.fsPath);
+    const requested = path.join(root, name);
+    const actual = await fs.realpath(requested).catch(() => undefined);
+    if (!actual || normalized(actual) !== normalized(requested) || !(await fs.stat(actual)).isFile()) {
+      throw new Error(`The saved file ${name} is unavailable.`);
+    }
+    const {workspace, window, Uri, Range} = this.vscode;
+    const key = folder.uri.toString();
+    if (this.currentFolder()?.uri.toString() !== key) return;
+    const document = await workspace.openTextDocument(Uri.file(path.join(folder.uri.fsPath, name)));
+    if (!this.vscode.workspace.isTrusted || this.currentFolder()?.uri.toString() !== key) return;
+    const line = Math.max(0, Math.min(document.lineCount - 1, (source.line || 1) - 1));
+    await window.showTextDocument(document, {preview: true, selection: new Range(line, 0, line, 0)});
+  }
+
   async handle(input) {
     try {
       const request = parseRequest(input);
       if (request.type === 'ready') return this.publish();
       if (request.type === 'decision') return this.decide(request);
       if (request.type === 'review-open' || request.type === 'review-apply') return this.review(request);
+      if (request.type === 'open-source') return await this.openSource(request);
+      if (['attach-active', 'attach-files', 'detach'].includes(request.type)) {
+        return await this.attach(request.type, request.file);
+      }
       if (request.type === 'clear-chat') {
         if (this.state.busy) throw new Error('Stop the current operation before clearing the conversation.');
         this.chats.delete(this.currentFolder()?.uri.toString());
@@ -239,8 +340,14 @@ class Controller {
     }));
     // The protocol's first line is at most one MiB, including JSON escapes.
     const payload = {prompt: request.prompt, conversation, review_ui: true};
+    if (request.mode === 'plan') payload.plan = true;
+    const attachments = this.attachments.get(key) || [];
+    const dirty = this.dirtyFiles();
+    const unsaved = attachments.find(item => dirty.has(normalized(path.join(folder.uri.fsPath, item.path))));
+    if (unsaved) throw new Error(`Save ${unsaved.path} before sending its attachment.`);
+    if (attachments.length) payload.attachments = attachments;
     while (conversation.length && Buffer.byteLength(JSON.stringify(payload)) > 1000000) conversation.shift();
-    const active = {type: 'chat', key, chat, user: request.prompt, openDiffs: new Set()};
+    const active = {type: 'chat', key, chat, user: request.prompt, attachments, plan: payload.plan, openDiffs: new Set()};
     this.active = active;
     active.transport = this.launchChat(invocation, payload,
       message => this.chatMessage(active, message),
@@ -280,11 +387,8 @@ class Controller {
       throw new Error('Keep linked rename files together and select from this review.');
     }
     const folder = this.currentFolder().uri.fsPath;
-    const normalize = value => process.platform === 'win32' ? path.normalize(value).toLowerCase() : path.normalize(value);
-    const dirty = new Set((this.vscode.workspace.textDocuments || [])
-      .filter(document => document.isDirty && document.uri.scheme === 'file')
-      .map(document => normalize(document.uri.fsPath)));
-    const unsaved = files.find(file => dirty.has(normalize(path.join(folder, file.path))));
+    const dirty = this.dirtyFiles();
+    const unsaved = files.find(file => dirty.has(normalized(path.join(folder, file.path))));
     if (unsaved) throw new Error(`Save or discard unsaved edits in ${unsaved.path} before applying.`);
     active.approval = undefined;
     active.transport.decide({id: request.id, selected: request.files});
@@ -323,7 +427,9 @@ class Controller {
       this.state = {...this.state, error: message.message};
       this.publish();
     } else if (message.type === 'session' && !active.turn) {
-      active.turn = {id: message.id, user: active.user, previews: []};
+      active.turn = {id: message.id, user: active.user, attachments: active.attachments,
+        plan: active.plan, previews: []};
+      this.attachments.delete(active.key);
       active.chat.push(active.turn);
       if (active.chat.length > 24) active.chat.shift();
       this.chats.set(active.key, active.chat);
@@ -352,6 +458,8 @@ class Controller {
         skippedChecks: result.skipped_checks, checkErrors: result.check_errors,
         proposed: result.proposed_files, reviewStatus: result.review_status, reasoningMode: result.reasoning_mode,
         audit: result.audit, reviewFiles: result.review_files});
+      active.turn.locations = [...(result.files_changed || []).map(path => ({path, changed: true})),
+        ...(result.files_inspected || [])];
       this.state.verified = true;
       this.update('finished', '', false);
       return;

@@ -28,6 +28,14 @@ function activate(context) {
     await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
     controller.publish();
   }));
+  context.subscriptions.push(vscode.commands.registerCommand('pilotpatch.attachActive', async () => {
+    if (await controller.handle({type: 'attach-active'})) {
+      await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
+    } else {
+      const error = controller.state.error || (controller.state.phase === 'error' && controller.state.message);
+      if (error) void vscode.window.showWarningMessage(error);
+    }
+  }));
   return {controller};
 }
 
