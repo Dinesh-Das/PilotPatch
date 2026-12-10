@@ -22,10 +22,12 @@ requires a separate benchmark with the same tasks and repository snapshots.
 
 ## Environment checks
 
+The offline suite passed 229 Python tests, including the local Edge fixtures. Four live account
+tests and one Windows symlink test were skipped. All 20 JavaScript tests and Ruff passed.
 The local wheelhouse produced the VSIX, Python wheel and source archive, Edge extension ZIP,
-and Windows Office bundle. A manual offline installation from that bundle passed dependency
-checks, `doctor --offline` and `connect` in isolated application data. Windows PowerShell
-rejected the automated setup script with an authorization error in this environment.
+and Windows Office bundle. Windows PowerShell 5.1 setup passed using isolated application data
+outside the extracted project. Dependency checks, backend registration, `doctor --offline` and
+`connect` passed.
 
 The isolated desktop host attempts stopped before PilotPatch could activate. VS Code reported
 that its updater held a lock. Cursor reported a V8 binary and snapshot version mismatch.
