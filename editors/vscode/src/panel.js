@@ -62,6 +62,7 @@ function renderPanel(webview, extensionUri, Uri) {
   <section id="approval" class="approval" aria-labelledby="approval-title" hidden>
     <h2 id="approval-title"></h2><p id="approval-message"></p>
     <pre id="approval-diff" aria-label="Proposed change" tabindex="0" hidden></pre>
+    <pre id="approval-terminal" aria-label="Terminal evidence" tabindex="0" hidden></pre>
     <div id="file-review" hidden>
       <label class="review-selection"><input id="review-all" type="checkbox"> All files
         <span id="review-count" aria-live="polite"></span>
@@ -87,6 +88,7 @@ function renderPanel(webview, extensionUri, Uri) {
     <div class="context-actions">
       <button id="attach-active" type="button" class="text-button">Attach active editor</button>
       <button id="attach-files" type="button" class="text-button">Attach files</button>
+      <button id="attach-terminal" type="button" class="text-button">Attach terminal output</button>
     </div>
     <ul id="attachments" class="attachments" aria-label="Attached editor context" hidden></ul>
     <details class="task-options"><summary>Permissions and preview</summary><div class="options">

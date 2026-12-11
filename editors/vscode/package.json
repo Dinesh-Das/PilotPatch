@@ -2,7 +2,7 @@
   "name": "pilotpatch",
   "displayName": "PilotPatch",
   "description": "Chat about your workspace and review changes from Microsoft Copilot Web.",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "publisher": "pilotpatch-local",
   "license": "MIT",
   "repository": {
@@ -16,7 +16,7 @@
   "categories": ["Other"],
   "extensionKind": ["workspace"],
   "main": "./src/extension.js",
-  "activationEvents": ["onView:pilotpatch.promptView"],
+  "activationEvents": ["onView:pilotpatch.promptView", "onStartupFinished"],
   "capabilities": {
     "untrustedWorkspaces": {"supported": false, "description": "PilotPatch runs local code and tools; trust the workspace before running it."},
     "virtualWorkspaces": {"supported": false, "description": "PilotPatch requires a local filesystem and Microsoft Edge."}
@@ -28,6 +28,7 @@
     "commands": [
       {"command": "pilotpatch.open", "title": "PilotPatch: Open Chat"},
       {"command": "pilotpatch.attachActive", "title": "PilotPatch: Attach File or Selection"},
+      {"command": "pilotpatch.attachTerminal", "title": "PilotPatch: Attach Terminal Output"},
       {"command": "pilotpatch.configure", "title": "PilotPatch: Select Backend Python"},
       {"command": "pilotpatch.connect", "title": "PilotPatch: Open Edge Setup"},
       {"command": "pilotpatch.login", "title": "PilotPatch: Sign In to Microsoft Copilot"},
@@ -35,7 +36,8 @@
       {"command": "pilotpatch.doctor", "title": "PilotPatch: Check Setup"}
     ],
     "menus": {"editor/context": [{"command": "pilotpatch.attachActive",
-      "when": "resourceScheme == file && isWorkspaceTrusted", "group": "navigation"}]},
+      "when": "resourceScheme == file && isWorkspaceTrusted", "group": "navigation"}],
+      "terminal/context": [{"command": "pilotpatch.attachTerminal", "when": "isWorkspaceTrusted"}]},
     "viewsContainers": {"activitybar": [{"id": "pilotpatch", "title": "PilotPatch", "icon": "media/pilotpatch.svg"}]},
     "views": {"pilotpatch": [{"id": "pilotpatch.promptView", "name": "Chat with your project", "type": "webview"}]},
     "configuration": {
@@ -51,6 +53,7 @@
   "scripts": {"test": "node --test test/*.test.js"},
   "files": [
     "src/chat.js", "src/controller.js", "src/extension.js", "src/panel.js", "src/request.js", "src/review-diff.js",
+    "src/terminal-context.js",
     "media/panel.css", "media/panel.js", "media/pilotpatch.svg", "README.md", "LICENSE"
   ],
   "devDependencies": {}

@@ -3,13 +3,15 @@ const vscode = require('vscode');
 const {Controller} = require('./controller');
 const {renderPanel} = require('./panel');
 const {createReviewDiffs} = require('./review-diff');
+const {trackTerminals} = require('./terminal-context');
 
 function activate(context) {
   let view;
   const diffs = createReviewDiffs(vscode);
+  const terminals = trackTerminals(vscode);
   const controller = new Controller(vscode, state => view?.webview.postMessage({type: 'state', ...state}),
-    undefined, undefined, diffs.show);
-  context.subscriptions.push(controller, diffs);
+    undefined, undefined, diffs.show, terminals);
+  context.subscriptions.push(controller, diffs, terminals);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('pilotpatch.promptView', {
     resolveWebviewView(resolved) {
       view = resolved;
@@ -35,6 +37,10 @@ function activate(context) {
       const error = controller.state.error || (controller.state.phase === 'error' && controller.state.message);
       if (error) void vscode.window.showWarningMessage(error);
     }
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand('pilotpatch.attachTerminal', async () => {
+    await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
+    await controller.handle({type: 'attach-terminal'});
   }));
   return {controller};
 }

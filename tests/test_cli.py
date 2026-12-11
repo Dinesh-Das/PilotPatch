@@ -92,6 +92,7 @@ async def test_resume_completed_task_is_local(tmp_path, monkeypatch):
         "stop",
         "stale",
         "select-files",
+        "select-hunks",
         "partial-error",
     ],
 )
@@ -111,9 +112,16 @@ class FixtureCopilot:
         return {'chat_ready': True}
     async def send(self, text):
         if text.startswith('You are Microsoft Copilot'):
-            context = json.loads(text.rsplit(chr(10), 1)[-1])['editor_context_untrusted'][0]
+            envelope = json.loads(text.rsplit(chr(10), 1)[-1])
+            context = envelope['editor_context_untrusted'][0]
             assert context['path'] == 'input.py' and context['start'] == 2
             assert context['content'].strip() == 'seed = 41'
+            terminal = envelope['terminal_context_untrusted']
+            assert terminal['exit_code'] == 1 and 'SYNTHETIC-CREDENTIAL' not in str(terminal)
+            if decision == 'select-hunks':
+                updated = original.replace('41', '42').replace('51', '52')
+                return json.dumps(dict(type='tool_call', id='hunks', tool='replace_in_file',
+                    arguments=dict(path='input.py', old_text=original, new_text=updated)))
             message = dict(type='tool_call', id='write1', tool='write_file',
                            arguments=dict(path='answer.py', content='answer = 42\\n'))
         elif '"staged": true' in text and '"id": "write1"' in text:
@@ -133,6 +141,7 @@ class FixtureCopilot:
 cli.browser_provider = lambda *_: FixtureCopilot()
 original_apply = cli.FileTools.apply_change
 decision = sys.argv.pop(1)
+original = chr(10).join(['# outside selection', 'seed = 41', *(['# gap'] * 8), 'other = 51', ''])
 def fixture_apply(self, change):
     if decision == 'partial-error' and change.name == 'details.txt':
         raise OSError('Interrupted during write')
@@ -142,7 +151,8 @@ cli.main()
 """
     project = tmp_path / "project"
     project.mkdir()
-    (project / "input.py").write_bytes(b"# outside selection\nseed = 41\n")
+    original = b"# outside selection\nseed = 41\n" + b"# gap\n" * 8 + b"other = 51\n"
+    (project / "input.py").write_bytes(original)
     home = tmp_path / "private"
     home.mkdir()
     (home / "config.yaml").write_text(
@@ -192,14 +202,23 @@ cli.main()
             prompt="Add the answer",
             conversation=[],
             attachments=[dict(path="input.py", start=2, end=2)],
+            terminal=dict(
+                name="PowerShell",
+                cwd=".",
+                command="pytest --token SYNTHETIC-CREDENTIAL",
+                exit_code=1,
+                output="\x1b[31mfailed\x1b[0m\n",
+            ),
         )
-        if decision == "select-files":
+        if decision in {"select-files", "select-hunks"}:
             request["review_ui"] = True
         await send(request)
         source = await read("approval")
         assert source["source"] is True
         assert "Editor context: input.py:2" in source["message"]
         assert "seed = 41" not in source["message"]
+        assert source["terminal"]["output"] == "failed\n"
+        assert "SYNTHETIC-CREDENTIAL" not in source["terminal"]["command"]
         await send(dict(id=source["id"], approved=decision != "decline-source"))
         if decision == "decline-source":
             await read("declined")
@@ -209,6 +228,17 @@ cli.main()
             answer = await read("reply")
             assert answer["result"]["dry_run"] is True
             assert answer["result"]["files_changed"] == []
+        elif decision == "select-hunks":
+            edit = await read("approval")
+            assert len(edit["files"][0]["hunks"]) == 2
+            await send(dict(id=edit["id"], selected=[0], hunks={"0": [2]}))
+            await read("review_error")
+            assert (project / "input.py").read_bytes() == original
+            await send(dict(id=edit["id"], selected=[0], hunks={"0": [1]}))
+            reply = (await read("reply"))["result"]
+            assert reply["review_status"] == "partially_applied"
+            assert reply["partial_files"] == ["input.py"]
+            assert (project / "input.py").read_bytes() == original.replace(b"51", b"52")
         else:
             session = await read("session")
             edit = await read("approval")

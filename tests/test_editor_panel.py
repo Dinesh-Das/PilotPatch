@@ -324,3 +324,39 @@ async def test_file_review_highlights_changes_and_applies_only_selected_files(
         id=review_id,
         files=[0],
     )
+
+
+@pytest.mark.browser
+async def test_review_one_change_and_preview_terminal_before_sharing(editor_panel):
+    page, _ = editor_panel
+    source = dict(
+        id="a" * 32,
+        source=True,
+        terminal=dict(
+            name="PowerShell",
+            cwd=".",
+            command="pytest",
+            output="<failure>",
+            exit_code=1,
+        ),
+    )
+    await publish(page, busy=True, approval=source)
+    assert "<failure>" in await page.get_by_label("Terminal evidence").inner_text()
+    review_id = "b" * 32
+    file = dict(
+        id=0,
+        path="app.py",
+        kind="modified",
+        hunks=["@@ -1 +1 @@", "@@ -9 +9 @@"],
+        diff="--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n",
+    )
+    await publish(page, busy=True, approval=dict(id=review_id, review=True, files=[file]))
+    await page.get_by_role("checkbox", name="Include change 1 in app.py").uncheck()
+    assert await page.get_by_text("1 of 1 files selected · 1 partial").is_visible()
+    await page.get_by_role("button", name="Apply 1 file").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == dict(
+        type="review-apply",
+        id=review_id,
+        files=[0],
+        hunks={"0": [1]},
+    )

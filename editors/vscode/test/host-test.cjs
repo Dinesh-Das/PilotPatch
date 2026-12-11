@@ -1,7 +1,71 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vscode = require('vscode');
+
+async function waitFor(read, label, timeout = 30000) {
+  const deadline = Date.now() + timeout;
+  do {
+    const value = read();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+const marker = 'pilotpatch-terminal-acceptance';
+
+async function captureTerminal(controller, folder) {
+  const python = controller.python();
+  const terminal = vscode.window.createTerminal({name: 'PilotPatch acceptance', cwd: folder.uri});
+  try {
+    terminal.show();
+    const shell = await waitFor(() => terminal.shellIntegration?.cwd && terminal.shellIntegration,
+      'terminal shell integration');
+    shell.executeCommand(python, ['-c', `print('${marker}'); raise SystemExit(1)`]);
+    await waitFor(() => !controller.state.busy, 'editor readiness');
+    const key = folder.uri.toString();
+    const deadline = Date.now() + 15000;
+    while (!controller.terminalAttachments.has(key) && Date.now() < deadline) {
+      await controller.handle({type: 'attach-terminal'});
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const captured = controller.terminalAttachments.get(key);
+    assert.match(captured?.output || '', new RegExp(marker));
+    assert.equal(captured.exit_code, 1);
+  } finally {
+    terminal.dispose();
+  }
+}
+
+async function runLiveReview(controller, folder) {
+  const target = path.join(folder.uri.fsPath, 'live_sample.py');
+  const before = fs.readFileSync(target, 'utf8');
+  const prompt = 'Read live_sample.py and change FIRST from 1 to 2 and LAST from 10 to 20. ' +
+    'Preserve the lines between these two assignments. The attached failing terminal command ' +
+    'is synthetic test evidence. Mention its printed marker in your final summary.';
+  await controller.handle({type: 'chat', prompt, mode: 'approve', dryRun: false});
+  const source = await waitFor(() => controller.active?.approval?.source && controller.active.approval,
+    'source sharing confirmation');
+  assert.equal(source.terminal.exit_code, 1);
+  assert.match(source.terminal.output, new RegExp(marker));
+  await controller.handle({type: 'decision', id: source.id, approved: true});
+  const review = await waitFor(() => controller.active?.approval?.files && controller.active.approval,
+    'Copilot draft', 210000);
+  const file = review.files.find(item => item.path === 'live_sample.py');
+  assert.equal(file?.hunks?.length, 2);
+  await controller.handle({type: 'review-open', id: review.id, file: file.id});
+  await waitFor(() => vscode.window.tabGroups.activeTabGroup.activeTab?.label.includes('live_sample.py'),
+    'live draft in the native diff editor');
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+  await controller.handle({type: 'review-apply', id: review.id, files: [file.id], hunks: {[file.id]: [0]}});
+  await waitFor(() => !controller.state.busy, 'approved changes on disk');
+  const turn = controller.chats.get(folder.uri.toString()).at(-1);
+  assert.match(turn.reply, new RegExp(marker));
+  assert.equal(turn.reviewStatus, 'partially_applied');
+  assert.equal(fs.readFileSync(target, 'utf8'), before.replace('FIRST = 1', 'FIRST = 2'));
+}
 
 exports.run = async function () {
   const extension = vscode.extensions.getExtension('pilotpatch-local.pilotpatch');
@@ -13,6 +77,7 @@ exports.run = async function () {
   assert.ok(commands.includes('pilotpatch.open'));
   assert.ok(commands.includes('pilotpatch.connect'));
   assert.ok(commands.includes('pilotpatch.attachActive'));
+  assert.ok(commands.includes('pilotpatch.attachTerminal'));
   await vscode.commands.executeCommand('pilotpatch.open');
   const exit = new Promise((resolve, reject) => {
     const timer = setTimeout(() => {listener.dispose(); reject(new Error('Connect setup task did not finish'));}, 60000);
@@ -22,8 +87,9 @@ exports.run = async function () {
       }
     });
   });
-  await api.controller.handle({type: 'connect'});
-  assert.equal(await exit, 0, 'Real Python connect setup task must succeed');
+  const live = process.env.PILOTPATCH_LIVE_EDITOR === '1';
+  await api.controller.handle({type: live ? 'probe' : 'connect'});
+  assert.equal(await exit, 0, live ? 'Signed-in Copilot must reply to the probe' : 'Connect setup task must succeed');
   assert.equal(api.controller.state.phase, 'finished');
   await api.controller.openReviewDiff('e'.repeat(32), {id: 0, path: 'src/sample.py'},
     {before: 'value = 1\n', after: 'value = 2\n'});
@@ -44,9 +110,12 @@ exports.run = async function () {
   await api.controller.handle({type: 'open-source', id: turnId, file: 0});
   assert.equal(vscode.window.activeTextEditor?.document.uri.toString(), source.uri.toString());
   assert.equal(vscode.window.activeTextEditor?.selection.start.line, 4);
+  await captureTerminal(api.controller, folder);
+  if (live) await runLiveReview(api.controller, folder);
   const report = {editor: vscode.env.appName, version: vscode.version,
     activated: true, commandRegistered: true, connectExitCode: 0, verifiedReviewDiff: true,
-    verifiedEditorSelection: true, verifiedSourceNavigation: true,
+    verifiedEditorSelection: true, verifiedSourceNavigation: true, verifiedTerminalCapture: true,
+    liveTerminalAndReview: live,
     phase: api.controller.state.phase, workspace: api.controller.currentFolder().uri.fsPath};
   if (process.env.PILOTPATCH_EDITOR_REPORT) fs.writeFileSync(process.env.PILOTPATCH_EDITOR_REPORT, JSON.stringify(report, null, 2));
 };

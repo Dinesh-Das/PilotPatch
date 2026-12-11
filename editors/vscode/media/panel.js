@@ -10,6 +10,7 @@
   let previousChat = '';
   let previousApproval;
   let selectedFiles = new Set();
+  let selectedHunks = {};
   let previousAttachments;
   const draft = api.getState();
   if (draft && typeof draft.prompt === 'string') prompt.value = draft.prompt.slice(0, 16000);
@@ -32,7 +33,7 @@
       'PilotPatch prepares the edits and presents one review before applying them.';
     api.setState({prompt: prompt.value, mode: mode.value, dryRun: dryRun.checked,
       project: state.project || draft?.project, review: state.approval?.files ?
-        {id: state.approval.id, selected: [...selectedFiles]} : undefined});
+        {id: state.approval.id, selected: [...selectedFiles], hunks: selectedHunks} : undefined});
   }
   function send(type) { api.postMessage({type}); }
   function submit(event) {
@@ -59,10 +60,10 @@
   function renderAttachments() {
     const list = element('attachments');
     const attachments = state.attachments || [];
-    const snapshot = JSON.stringify([attachments, state.busy]);
+    const snapshot = JSON.stringify([attachments, state.terminal, state.busy]);
     if (snapshot === previousAttachments) return;
     previousAttachments = snapshot;
-    list.hidden = !attachments.length;
+    list.hidden = !attachments.length && !state.terminal;
     list.replaceChildren();
     for (const [file, attachment] of attachments.entries()) {
       const label = attachmentLabel(attachment);
@@ -73,6 +74,15 @@
       remove.disabled = state.busy;
       remove.setAttribute('aria-label', `Remove ${label}`);
       remove.addEventListener('click', () => api.postMessage({type: 'detach', file}));
+    }
+    if (state.terminal) {
+      const item = add(list, 'li', '');
+      add(item, 'span', `Terminal · ${state.terminal}`);
+      const remove = add(item, 'button', 'Remove', 'text-button');
+      remove.type = 'button';
+      remove.disabled = state.busy;
+      remove.setAttribute('aria-label', 'Remove terminal output');
+      remove.addEventListener('click', () => send('detach-terminal'));
     }
   }
 
@@ -151,6 +161,7 @@
             if (item.id === file.id || (file.group != null && item.group === file.group)) {
               if (box.checked) selectedFiles.add(item.id);
               else selectedFiles.delete(item.id);
+              delete selectedHunks[item.id];
             }
           }
           renderSelection();
@@ -178,7 +189,33 @@
       diff.setAttribute('aria-label', `Changes in ${file.path}`);
       function showLines() {
         if (details.open && !diff.childElementCount) {
-          highlightDiff(diff, file.diff);
+          if (approvalId && file.hunks?.length) {
+            const hunks = file.diff.split(/(?=^@@ -)/m).slice(1);
+            for (const [index, hunk] of hunks.entries()) {
+              const block = add(diff, 'div', '', 'review-hunk');
+              const label = add(block, 'label', '', 'review-selection');
+              const box = add(label, 'input', '');
+              box.type = 'checkbox';
+              box.dataset.hunkFile = String(file.id);
+              box.dataset.hunk = String(index);
+              add(label, 'span', `Include change ${index + 1}`);
+              box.setAttribute('aria-label', `Include change ${index + 1} in ${file.path}`);
+              box.addEventListener('change', () => {
+                const picked = new Set(selectedHunks[file.id] ||
+                  (selectedFiles.has(file.id) ? file.hunks.map((_, id) => id) : []));
+                if (box.checked) picked.add(index);
+                else picked.delete(index);
+                if (picked.size) selectedFiles.add(file.id);
+                else selectedFiles.delete(file.id);
+                if (picked.size && picked.size < file.hunks.length) selectedHunks[file.id] = [...picked];
+                else delete selectedHunks[file.id];
+                renderSelection();
+                renderDraft();
+              });
+              highlightDiff(block, hunk);
+            }
+            renderSelection();
+          } else highlightDiff(diff, file.diff);
           if (file.clipped) add(diff, 'p', approvalId ? 'Open diff to review the remaining lines.' :
             'Inline preview clipped.', 'subtle review-clip');
         }
@@ -196,13 +233,19 @@
     if (!files) return;
     const size = selectedFiles.size;
     const all = element('review-all');
-    all.checked = size === files.length;
-    all.indeterminate = size > 0 && size < files.length;
-    element('review-count').textContent = `${size} of ${files.length} selected`;
+    const partial = Object.keys(selectedHunks).length;
+    all.checked = size === files.length && !partial;
+    all.indeterminate = size > 0 && !all.checked;
+    element('review-count').textContent = `${size} of ${files.length} files selected${partial ? ` · ${partial} partial` : ''}`;
     element('approve').textContent = `Apply ${size} ${size === 1 ? 'file' : 'files'}`;
     element('approve').disabled = size === 0;
     for (const box of element('review-files').querySelectorAll('input[data-file]')) {
-      box.checked = selectedFiles.has(Number(box.dataset.file));
+      box.checked = selectedFiles.has(Number(box.dataset.file)) && !selectedHunks[box.dataset.file];
+      box.indeterminate = Boolean(selectedHunks[box.dataset.file]);
+    }
+    for (const box of element('review-files').querySelectorAll('input[data-hunk-file]')) {
+      box.checked = selectedFiles.has(Number(box.dataset.hunkFile)) &&
+        (!selectedHunks[box.dataset.hunkFile] || selectedHunks[box.dataset.hunkFile].includes(Number(box.dataset.hunk)));
     }
   }
 
@@ -221,6 +264,7 @@
       if (turn.attachments?.length) {
         add(row, 'p', `Attached ${turn.attachments.map(attachmentLabel).join(', ')}`, 'subtle');
       }
+      if (turn.terminal) add(row, 'p', `Terminal · ${turn.terminal}`, 'subtle');
       if (turn.reply) {
         add(row, 'strong', turn.plan ? 'Copilot plan' : 'Copilot');
         markdown(add(row, 'div', '', 'utterance reply'), turn.reply);
@@ -271,6 +315,7 @@
           for (const file of turn.proposed || []) add(details, 'p', `Proposed ${file}`);
         }
         if (turn.reviewStatus === 'partially_applied') {
+          for (const file of turn.partialFiles || []) add(details, 'p', `Selected changes applied in ${file}`);
           const applied = new Set(turn.files);
           for (const file of turn.proposed || []) {
             if (!applied.has(file)) add(details, 'p', `Skipped ${file}`);
@@ -305,6 +350,13 @@
     element('approval-message').textContent = approval?.message || '';
     element('approval-diff').textContent = approval?.diff || '';
     element('approval-diff').hidden = !approval?.diff;
+    const terminal = approval?.terminal;
+    element('approval-terminal').hidden = !terminal;
+    element('approval-terminal').textContent = terminal ? [
+      `${terminal.name} · ${terminal.cwd} · Exit ${terminal.exit_code ?? 'unknown'}`,
+      terminal.command, terminal.output,
+      terminal.clipped ? '[Output clipped]' : '',
+    ].filter(Boolean).join('\n') : '';
     element('approve').textContent = approval?.source ? 'Share and send' : approval?.review ? 'Apply changes' : 'Approve';
     element('decline').textContent = approval?.review ? 'Discard draft' : 'Decline';
     for (const id of ['approve', 'decline']) element(id).disabled = !approval;
@@ -312,6 +364,7 @@
       if (approval.files) {
         const saved = draft?.review?.id === approval.id ? draft.review.selected : null;
         selectedFiles = new Set(approval.files.map(file => file.id).filter(id => !saved || saved.includes(id)));
+        selectedHunks = saved ? draft.review.hunks || {} : {};
         renderReviewFiles(element('review-files'), approval.files, approval.id);
       } else {
         element('review-files').replaceChildren();
@@ -326,7 +379,9 @@
     if (!state.approval) return;
     if (approved && state.approval.files) {
       if (!selectedFiles.size) return;
-      api.postMessage({type: 'review-apply', id: state.approval.id, files: [...selectedFiles]});
+      const request = {type: 'review-apply', id: state.approval.id, files: [...selectedFiles]};
+      if (Object.keys(selectedHunks).length) request.hunks = selectedHunks;
+      api.postMessage(request);
     } else {
       api.postMessage({type: 'decision', id: state.approval.id, approved});
     }
@@ -336,6 +391,7 @@
   element('decline').addEventListener('click', () => decide(false));
   element('review-all').addEventListener('change', event => {
     selectedFiles = new Set(event.currentTarget.checked ? state.approval.files.map(file => file.id) : []);
+    selectedHunks = {};
     renderSelection();
     renderDraft();
   });
@@ -346,7 +402,7 @@
   for (const input of [prompt, mode, dryRun]) input.addEventListener('input', renderDraft);
   for (const id of ['login', 'probe', 'doctor', 'workspace', 'open-folder',
     'stop', 'configure', 'use-setup-python', 'copy-extension', 'copy-pairing', 'clear-chat',
-    'attach-active', 'attach-files']) {
+    'attach-active', 'attach-files', 'attach-terminal']) {
     element(id).addEventListener('click', () => send(id));
   }
   element('connect').addEventListener('click', () => send('edge-setup'));
@@ -397,7 +453,7 @@
     renderAttachments();
     for (const id of ['connect', 'login', 'probe', 'doctor', 'workspace', 'settings',
       'configure', 'mode', 'dry-run', 'repair', 'retest', 'open-folder', 'copy-extension', 'copy-pairing',
-      'attach-active', 'attach-files']) {
+      'attach-active', 'attach-files', 'attach-terminal']) {
       element(id).disabled = state.busy;
     }
     const list = element('activity');

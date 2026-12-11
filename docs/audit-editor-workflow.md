@@ -2,6 +2,20 @@
 
 December 11, 2026
 
+## December 12 follow-up in 0.5.6
+
+PilotPatch attaches the last completed command from an integrated terminal in the selected
+project. The source-sharing prompt previews the working directory, command, exit status and
+bounded redacted output. Existing-file diffs with reviewable hunks let you include or exclude
+individual changes. Additions, deletions, linked renames and clipped diffs use file-level review.
+Configured verification still runs automatically when the full draft is applied.
+
+VS Code 1.150.0 passed an isolated smoke test for backend setup, editor selections, native diff
+opening, source navigation and real terminal capture. Its signed-in run stopped at the Copilot
+reply probe. The backend timed out waiting for the selected Edge tab to connect. Cursor stopped
+before PilotPatch loaded because the installed V8 binary and snapshot versions differed. Both
+account-bound editing runs remain open.
+
 The comparison uses the current VS Code extensions for Antigravity, Codex and Claude Code,
 and Cursor’s local agent workflow. It covers context selection, planning, editing, review and
 verification. The comparison is based on published product documentation. Model quality

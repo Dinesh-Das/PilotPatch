@@ -2,7 +2,7 @@
 const path = require('node:path');
 const actions = new Set(['ready', 'configure', 'use-setup-python', 'workspace', 'open-folder', 'stop',
   'connect', 'edge-setup', 'login', 'probe', 'doctor', 'history', 'copy-extension', 'copy-pairing',
-  'clear-chat', 'attach-active', 'attach-files']);
+  'clear-chat', 'attach-active', 'attach-files', 'attach-terminal', 'detach-terminal']);
 const modes = new Set(['approve', 'read-only', 'auto-edit', 'plan']);
 const reviewId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 const fileId = value => Number.isInteger(value) && value >= 0 && value < 1000;
@@ -31,13 +31,23 @@ function parseRequest(input) {
     return {type: input.type, id: input.id, file: input.file};
   }
   if (input.type === 'review-open' || input.type === 'review-apply') {
-    if (Object.keys(input).length === 3 && reviewId(input.id)) {
-      if (input.type === 'review-open' && fileId(input.file)) {
+    if (reviewId(input.id)) {
+      if (input.type === 'review-open' && Object.keys(input).length === 3 && fileId(input.file)) {
         return {type: input.type, id: input.id, file: input.file};
       }
-      if (input.type === 'review-apply' && Array.isArray(input.files) &&
+      if (input.type === 'review-apply' && Object.keys(input).every(key => ['type', 'id', 'files', 'hunks'].includes(key)) &&
+          Array.isArray(input.files) &&
           input.files.length > 0 && input.files.length <= 1000 && input.files.every(fileId)) {
-        return {type: input.type, id: input.id, files: [...new Set(input.files)]};
+        const files = [...new Set(input.files)];
+        const request = {type: input.type, id: input.id, files};
+        if (input.hunks === undefined) return request;
+        if (input.hunks && typeof input.hunks === 'object' && !Array.isArray(input.hunks) &&
+            Object.entries(input.hunks).every(([file, items]) => files.some(value => String(value) === file) &&
+              Array.isArray(items) && items.length > 0 && items.length < 32 &&
+              items.every(item => Number.isInteger(item) && item >= 0 && item < 32) &&
+              new Set(items).size === items.length) && JSON.stringify(input.hunks).length < 54000) {
+          return {...request, hunks: input.hunks};
+        }
       }
     }
     throw new Error('Invalid file review request.');

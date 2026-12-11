@@ -22,7 +22,7 @@ function relativeFile(root, filename) {
 class Controller {
   constructor(vscode, notify, home = path.join(process.env.LOCALAPPDATA ||
     path.join(os.homedir(), '.local', 'share'), 'PilotPatch'), launchChat = startChat,
-    openReviewDiff) {
+    openReviewDiff, terminals) {
     this.vscode = vscode;
     this.notify = notify;
     this.home = home;
@@ -30,6 +30,8 @@ class Controller {
     this.active = undefined;
     this.chats = new Map();
     this.attachments = new Map();
+    this.terminalAttachments = new Map();
+    this.terminals = terminals;
     this.launchChat = launchChat;
     this.openReviewDiff = openReviewDiff;
     this.state = {phase: 'idle', message: '', busy: false, prepared: false, verified: false, activity: []};
@@ -82,6 +84,7 @@ class Controller {
       operation: this.active?.type,
       chat: this.chats.get(key) || [], approval: this.active?.key === key ? this.active?.approval : undefined,
       attachments: this.attachments.get(key) || [],
+      terminal: this.terminalAttachments.get(key)?.name,
       multiRoot: (this.vscode.workspace.workspaceFolders || []).length > 1,
       configured: Boolean(configured || registered), trusted: this.vscode.workspace.isTrusted,
       backendOverride: Boolean(configured && registered && path.relative(configured, registered)),
@@ -210,6 +213,20 @@ class Controller {
     return true;
   }
 
+  async attachTerminal(type) {
+    if (this.state.busy) throw new Error('Wait for the current message before changing attachments.');
+    const key = this.requireLocalFolder().uri.toString();
+    if (type === 'detach-terminal') this.terminalAttachments.delete(key);
+    else {
+      const terminal = await this.terminals?.pick(key);
+      if (!terminal) return;
+      if (this.state.busy || this.currentFolder()?.uri.toString() !== key) return;
+      this.terminalAttachments.set(key, terminal);
+    }
+    if (this.state.phase === 'error') this.update('idle', '', false);
+    else this.publish();
+  }
+
   async openSource({id, file}) {
     const folder = this.requireLocalFolder();
     const turn = this.chats.get(folder.uri.toString())?.find(item => item.id === id);
@@ -243,6 +260,7 @@ class Controller {
       if (['attach-active', 'attach-files', 'detach'].includes(request.type)) {
         return await this.attach(request.type, request.file);
       }
+      if (['attach-terminal', 'detach-terminal'].includes(request.type)) return await this.attachTerminal(request.type);
       if (request.type === 'clear-chat') {
         if (this.state.busy) throw new Error('Stop the current operation before clearing the conversation.');
         this.chats.delete(this.currentFolder()?.uri.toString());
@@ -346,8 +364,11 @@ class Controller {
     const unsaved = attachments.find(item => dirty.has(normalized(path.join(folder.uri.fsPath, item.path))));
     if (unsaved) throw new Error(`Save ${unsaved.path} before sending its attachment.`);
     if (attachments.length) payload.attachments = attachments;
+    const terminal = this.terminalAttachments.get(key);
+    if (terminal) payload.terminal = terminal;
     while (conversation.length && Buffer.byteLength(JSON.stringify(payload)) > 1000000) conversation.shift();
-    const active = {type: 'chat', key, chat, user: request.prompt, attachments, plan: payload.plan, openDiffs: new Set()};
+    const active = {type: 'chat', key, chat, user: request.prompt, attachments, terminal: terminal?.name,
+      plan: payload.plan, openDiffs: new Set()};
     this.active = active;
     active.transport = this.launchChat(invocation, payload,
       message => this.chatMessage(active, message),
@@ -386,12 +407,18 @@ class Controller {
         selected.has(file.id) !== selected.has(file.group))) {
       throw new Error('Keep linked rename files together and select from this review.');
     }
+    if (Object.entries(request.hunks || {}).some(([id, items]) => {
+      const file = files.find(entry => String(entry.id) === id);
+      return !file?.hunks || file.group != null || items.length >= file.hunks.length ||
+        items.some(item => item >= file.hunks.length);
+    })) throw new Error('Select changes from the current review.');
     const folder = this.currentFolder().uri.fsPath;
     const dirty = this.dirtyFiles();
     const unsaved = files.find(file => dirty.has(normalized(path.join(folder, file.path))));
     if (unsaved) throw new Error(`Save or discard unsaved edits in ${unsaved.path} before applying.`);
     active.approval = undefined;
-    active.transport.decide({id: request.id, selected: request.files});
+    active.transport.decide({id: request.id, selected: request.files,
+      ...(request.hunks ? {hunks: request.hunks} : {})});
     this.update('running', 'Applying the selected changes…');
   }
 
@@ -428,8 +455,9 @@ class Controller {
       this.publish();
     } else if (message.type === 'session' && !active.turn) {
       active.turn = {id: message.id, user: active.user, attachments: active.attachments,
-        plan: active.plan, previews: []};
+        terminal: active.terminal, plan: active.plan, previews: []};
       this.attachments.delete(active.key);
+      this.terminalAttachments.delete(active.key);
       active.chat.push(active.turn);
       if (active.chat.length > 24) active.chat.shift();
       this.chats.set(active.key, active.chat);
@@ -457,7 +485,7 @@ class Controller {
         files: result.files_changed, checks: result.checks, dryRun: result.dry_run,
         skippedChecks: result.skipped_checks, checkErrors: result.check_errors,
         proposed: result.proposed_files, reviewStatus: result.review_status, reasoningMode: result.reasoning_mode,
-        audit: result.audit, reviewFiles: result.review_files});
+        audit: result.audit, reviewFiles: result.review_files, partialFiles: result.partial_files});
       active.turn.locations = [...(result.files_changed || []).map(path => ({path, changed: true})),
         ...(result.files_inspected || [])];
       this.state.verified = true;

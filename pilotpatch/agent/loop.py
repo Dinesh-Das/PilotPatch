@@ -139,6 +139,7 @@ class AgentLoop:
         resolve_pending: bool = False,
         conversation: list[dict] | None = None,
         editor_context: list[dict] | None = None,
+        terminal_context: dict | None = None,
         plan: bool = False,
     ) -> dict:
         state = self.state
@@ -173,7 +174,7 @@ class AgentLoop:
             state["pending"] = None
             self.store.save(state)
         audit = (
-            AuditEvidence(self.registry.files.repo, state["task"], editor_context)
+            AuditEvidence(self.registry.files.repo, state["task"], editor_context, terminal_context)
             if not plan and audit_request(state["task"])
             else None
         )
@@ -184,7 +185,11 @@ class AgentLoop:
                 self.context.resume(state, plan=plan)
                 if resume
                 else self.context.initial(
-                    state["task"], conversation, editor_context=editor_context, plan=plan
+                    state["task"],
+                    conversation,
+                    editor_context=editor_context,
+                    terminal_context=terminal_context,
+                    plan=plan,
                 )
             )
         counts = Counter(r["fingerprint"] for r in state["receipts"].values())
@@ -251,6 +256,7 @@ class AgentLoop:
                             conversation,
                             reminder=reminder,
                             editor_context=editor_context,
+                            terminal_context=terminal_context,
                             plan=plan,
                         )
                     self.store.save(state)
@@ -315,6 +321,7 @@ class AgentLoop:
                                 conversation,
                                 reminder=reminder,
                                 editor_context=editor_context,
+                                terminal_context=terminal_context,
                                 plan=plan,
                             )
                         continue

@@ -40,6 +40,11 @@ in the source-sharing confirmation and supplies bounded, redacted excerpts after
 The agent can request additional project context through the usual tools. For repository-wide
 audits, attachments identify which eligible files the audit should inspect first.
 
+With terminal shell integration enabled, run a command in the current project and choose
+**Attach terminal output**. PilotPatch holds a bounded excerpt of the last completed command
+from each eligible terminal in memory. The source-sharing confirmation shows the command,
+working directory, exit status and redacted output before sending.
+
 Choose **Plan** under **Permissions and preview** to have Copilot inspect the project and
 outline an implementation and verification steps. To implement the plan, switch to
 **Review and apply** and send a follow-up in the same conversation.
@@ -47,7 +52,8 @@ outline an implementation and verification steps. To implement the plan, switch 
 **Review and apply** is the default under **Permissions and preview**. Copilot requests
 local reads and edits as it works. When the draft is ready, expand each file to see
 highlighted lines or use **Open diff** for the native editor comparison. Choose
-which files to apply, or click **Discard draft**. Linked rename paths stay together.
+which files and individual changes to apply, or click **Discard draft**. Additions, deletions,
+linked renames, and diffs that exceed the inline review limit use file-level selection.
 Run verification after applying the selected edits. **Preview only** shows per-file
 diffs for inspection. **Changes and details** links to changed files and files inspected through
 repository tools. Failed checks expand this section and show a bounded excerpt of their output.

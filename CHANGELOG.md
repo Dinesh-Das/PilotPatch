@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.6 — 2026-12-12
+
+- Attach a completed terminal command, its exit status and a bounded output excerpt.
+- Accept or reject individual diff hunks before applying a draft.
+
 ## 0.5.5 — 2026-12-11
 
 - Attach saved workspace files or editor selections to a chat message.

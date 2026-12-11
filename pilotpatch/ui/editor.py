@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import sys
 from queue import Queue
 from threading import Thread
@@ -42,12 +43,43 @@ class Attachment(StrictModel):
         return f"{self.path}:{self.start}{suffix}"
 
 
+_TERMINAL_CONTROLS = re.compile(
+    r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|\Z)|\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]"
+)
+_TERMINAL_FLAGS = re.compile(
+    r"(?i)(--(?:password|passwd|token|api-key|access-token|client-secret)(?:=|\s+))"
+    r"(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|\S+)"
+)
+
+
+class TerminalContext(StrictModel):
+    name: str = Field(min_length=1, max_length=120)
+    cwd: str = Field(min_length=1, max_length=512)
+    command: str = Field(max_length=2000)
+    exit_code: int | None = None
+    output: str = Field(max_length=8000)
+    clipped: bool = False
+
+    def evidence(self, repo: Repository) -> dict:
+        repo.guard.resolve(self.cwd, directory=True)
+        data = self.model_dump()
+        if self.clipped:
+            data["output"] = self.output.rpartition("\n")[0]
+        for key in ("name", "cwd", "command", "output"):
+            text = data[key].replace("\r\n", "\n")
+            data[key] = redact(
+                _TERMINAL_FLAGS.sub(r"\1[REDACTED]", _TERMINAL_CONTROLS.sub("", text))
+            )
+        return data
+
+
 class ChatRequest(StrictModel):
     prompt: str = Field(min_length=1, max_length=16000)
     conversation: list[Exchange] = Field(max_length=8)
     review_ui: bool = False
     plan: bool = False
     attachments: list[Attachment] = Field(default_factory=list, max_length=5)
+    terminal: TerminalContext | None = None
 
     def validate_attachments(self, repo: Repository):
         for item in self.attachments:
@@ -110,8 +142,8 @@ class EditorConsole:
         def read_decisions():
             try:
                 with stream:
-                    while line := stream.readline(8193):
-                        if len(line) > 8192 or not line.endswith(b"\n"):
+                    while line := stream.readline(65537):
+                        if len(line) > 65536 or not line.endswith(b"\n"):
                             break
                         message = json.loads(line)
                         if not isinstance(message, dict) or not isinstance(message.get("id"), str):
@@ -142,7 +174,14 @@ class EditorConsole:
             suffix = "\n[Preview truncated]" if len(diff) > 200000 else ""
             self.emit("preview", diff=diff[:200000] + suffix)
 
-    def confirm(self, message: str, *, source: bool = False, review: bool = False) -> bool:
+    def confirm(
+        self,
+        message: str,
+        *,
+        source: bool = False,
+        review: bool = False,
+        terminal: dict | None = None,
+    ) -> bool:
         diff, self.diff = self.diff, None
         if diff and len(diff) > 200000:
             self.emit(
@@ -151,22 +190,30 @@ class EditorConsole:
             return False
         identifier = uuid4().hex
         self.emit(
-            "approval", id=identifier, message=message, diff=diff, source=source, review=review
+            "approval",
+            id=identifier,
+            message=message,
+            diff=diff,
+            source=source,
+            review=review,
+            **({"terminal": terminal} if terminal is not None else {}),
         )
         for decision in self._messages(identifier):
             if set(decision) == {"id", "approved"} and type(decision["approved"]) is bool:
                 return decision["approved"]
 
-    def review_files(self, message: str, changes: list[Change], groups: dict[int, int]) -> set[int]:
+    def review_files(
+        self, message: str, changes: list[Change], groups: dict[int, int]
+    ) -> list[Change]:
         identifier = uuid4().hex
-        files = review_entries(changes, groups)
+        files = review_entries(changes, groups, selectable=True)
         self.emit(
             "approval", id=identifier, message=message, source=False, review=True, files=files
         )
         indices = set(range(len(changes)))
         for decision in self._messages(identifier):
             if set(decision) == {"id", "approved"} and decision["approved"] is False:
-                return set()
+                return []
             if set(decision) == {"id", "open_file"}:
                 index = decision["open_file"]
                 if type(index) is int and index in indices:
@@ -179,7 +226,7 @@ class EditorConsole:
                         after=(change.after or b"").decode("utf-8-sig"),
                     )
                     continue
-            if set(decision) == {"id", "selected"}:
+            if set(decision) in ({"id", "selected"}, {"id", "selected", "hunks"}):
                 selection = decision["selected"]
                 if (
                     isinstance(selection, list)
@@ -191,11 +238,30 @@ class EditorConsole:
                         (index in selected) == (group in selected)
                         for index, group in groups.items()
                     ):
-                        return selected
+                        partial = decision.get("hunks", {})
+                        allowed = {
+                            str(index): len(files[index].get("hunks", [])) for index in selected
+                        }
+                        if isinstance(partial, dict) and all(
+                            isinstance(items, list)
+                            and 0 < len(items) < allowed.get(file, 0)
+                            and all(
+                                type(item) is int and 0 <= item < allowed[file] for item in items
+                            )
+                            and len(set(items)) == len(items)
+                            for file, items in partial.items()
+                        ):
+                            return [
+                                change.select_hunks(change.hunks(), set(partial[str(index)]))
+                                if str(index) in partial
+                                else change
+                                for index, change in enumerate(changes)
+                                if index in selected
+                            ]
             self.emit(
                 "review_error",
                 id=identifier,
-                message="Select valid files and keep linked renames together.",
+                message="Select valid changes and keep linked renames together.",
             )
 
     def _messages(self, identifier: str):

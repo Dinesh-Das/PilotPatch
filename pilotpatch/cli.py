@@ -124,7 +124,16 @@ def _consent(args, config, confirm, *, audit=False):
 
 
 async def _task(
-    args, config, store, state, *, resume=False, output=ui, conversation=None, editor_context=None
+    args,
+    config,
+    store,
+    state,
+    *,
+    resume=False,
+    output=ui,
+    conversation=None,
+    editor_context=None,
+    terminal_context=None,
 ):
     permissions = Permissions(config.permission_mode, output.confirm)
     session_dir = store.directory(state["id"])
@@ -133,6 +142,7 @@ async def _task(
 
     async def review_changes(summary):
         changes = sorted(review_repo.changes.values(), key=lambda item: item.after is None)
+        full_draft = changes
         if not changes:
             return {}
         names = [item.name for item in changes]
@@ -151,8 +161,7 @@ async def _task(
             names_to_run = ", ".join(tools.deferred_tests)
             summary += f"\n\nAfter all files are applied, PilotPatch will run {names_to_run}."
         if output.supports_file_review:
-            selected = output.review_files(summary, changes, review_repo.review_groups(changes))
-            changes = [change for index, change in enumerate(changes) if index in selected]
+            changes = output.review_files(summary, changes, review_repo.review_groups(changes))
         else:
             output.preview("".join(item.diff() for item in changes))
             if not output.confirm(
@@ -165,6 +174,8 @@ async def _task(
             return dict(proposed_files=names, review_status="discarded")
         store.audit(state, "review_approved", file_count=len(changes))
         for change in changes:
+            if change.after is not None:
+                repo.validate_text(change.after)
             if repo.existing(change.name) != change.before:
                 raise ValueError(
                     f"{change.name} changed during review. Start a new review with the latest "
@@ -184,8 +195,10 @@ async def _task(
             state["pending"] = None
             store.save(state)
             await asyncio.sleep(0)
-        status = "applied" if len(changes) == len(names) else "partially_applied"
-        return dict(proposed_files=names, review_status=status)
+        status = "applied" if changes == full_draft else "partially_applied"
+        proposed = {change.name: change for change in full_draft}
+        partial = [change.name for change in changes if proposed[change.name] != change]
+        return dict(proposed_files=names, review_status=status, partial_files=partial)
 
     try:
         with lock:
@@ -248,6 +261,7 @@ async def _task(
                 resolve_pending=args.resolve_pending == "skip",
                 conversation=conversation,
                 editor_context=editor_context,
+                terminal_context=terminal_context,
                 plan=plan,
             )
     except Timeout as exc:
@@ -279,6 +293,7 @@ async def _editor_chat(args, config, store) -> int:
             raise ValueError("Plan mode requires read-only permissions")
         repo = Repository(args.project, config)
         request.validate_attachments(repo)
+        terminal = request.terminal.evidence(repo) if request.terminal else None
         audit_scope = (
             " Eligible source, tests and configuration will be shared in successive audit batches."
             if not request.plan and audit_request(request.prompt)
@@ -294,8 +309,10 @@ async def _editor_chat(args, config, store) -> int:
             f"tool results to {config.copilot_destination}? Confirm your organization permits "
             "sharing with this destination and the account in the selected Edge chat."
             + audit_scope
-            + attachment_scope,
+            + attachment_scope
+            + ("\n\nReview the attached terminal command and output below." if terminal else ""),
             source=True,
+            terminal=terminal,
         ):
             output.emit("declined", message="Message was not sent. Source sharing was declined.")
             return 0
@@ -316,6 +333,7 @@ async def _editor_chat(args, config, store) -> int:
             output=output,
             conversation=[exchange.model_dump() for exchange in request.conversation],
             editor_context=editor_context,
+            terminal_context=terminal,
         )
         output.emit("reply", result=result)
         return 0
