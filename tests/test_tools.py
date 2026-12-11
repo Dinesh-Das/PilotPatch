@@ -307,3 +307,14 @@ def test_readonly_git_cannot_execute_project_shadow_binary(tmp_path, monkeypatch
     monkeypatch.setattr("pilotpatch.tools.repository.shutil.which", lambda _: str(fake))
     with pytest.raises(ValueError, match="outside"):
         fs.repo.git_status()
+
+
+def test_review_hunks_preserve_unselected_bytes():
+    from pilotpatch.tools.review import Change
+
+    original = b"\xef\xbb\xbf" + b"first = 1\r\n" + b"# gap\r\n" * 8 + b"last = 1"
+    proposed = original.replace(b"= 1", b"= 2")
+    change = Change("example.py", original, proposed)
+    hunks = change.hunks()
+    assert len(hunks) == 2
+    assert change.select_hunks(hunks, {1}).after == original.replace(b"last = 1", b"last = 2")

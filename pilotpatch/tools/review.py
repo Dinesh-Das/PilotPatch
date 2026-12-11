@@ -3,6 +3,8 @@
 import difflib
 import fnmatch
 import io
+import re
+from codecs import BOM_UTF8
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -19,11 +21,40 @@ class Change:
     def diff(self) -> str:
         return text_diff(self.name, self.before, self.after)
 
-    def review_entry(self, index: int, limit: int, group: int | None) -> dict:
+    def hunks(self) -> list[tuple[int, int, int, int]]:
+        if self.before is None or self.after is None:
+            return []
+        if self.before.startswith(BOM_UTF8) != self.after.startswith(BOM_UTF8):
+            return []
+        matcher = difflib.SequenceMatcher(None, *self._lines())
+        return [
+            (group[0][1], group[-1][2], group[0][3], group[-1][4])
+            for group in matcher.get_grouped_opcodes(3)
+        ]
+
+    def _lines(self) -> tuple[list[str], list[str]]:
+        return tuple(
+            data.decode("utf-8-sig").splitlines(keepends=True) for data in (self.before, self.after)
+        )
+
+    def select_hunks(self, hunks: list[tuple[int, int, int, int]], selected: set[int]) -> "Change":
+        before, after = self._lines()
+        output = []
+        cursor = 0
+        for index, (start, end, proposed_start, proposed_end) in enumerate(hunks):
+            if index in selected:
+                output.extend(before[cursor:start])
+                output.extend(after[proposed_start:proposed_end])
+                cursor = end
+        output.extend(before[cursor:])
+        bom = BOM_UTF8 if self.before.startswith(BOM_UTF8) else b""
+        return Change(self.name, self.before, bom + "".join(output).encode("utf-8"))
+
+    def review_entry(self, index: int, limit: int, group: int | None, *, selectable=False) -> dict:
         diff = self.diff()
         lines = diff.splitlines()
         edits = lines[2:] if diff.startswith("--- ") else []
-        return dict(
+        entry = dict(
             id=index,
             path=self.name,
             kind="added"
@@ -37,6 +68,11 @@ class Change:
             clipped=len(diff) > limit,
             group=group,
         )
+        if selectable and group is None and not entry["clipped"]:
+            parts = re.split(r"(?m)(?=^@@ -)", diff)[1:]
+            if 1 < len(parts) <= 32 and len(parts) == len(self.hunks()):
+                entry["hunks"] = [part.split("\n", 1)[0] for part in parts]
+        return entry
 
 
 def text_diff(name: str, before: bytes | None, after: bytes | None) -> str:
@@ -63,10 +99,13 @@ def text_diff(name: str, before: bytes | None, after: bytes | None) -> str:
     )
 
 
-def review_entries(changes: list[Change], groups: dict[int, int]) -> list[dict]:
+def review_entries(
+    changes: list[Change], groups: dict[int, int], *, selectable=False
+) -> list[dict]:
     limit = min(12000, 200000 // len(changes))
     return [
-        change.review_entry(index, limit, groups.get(index)) for index, change in enumerate(changes)
+        change.review_entry(index, limit, groups.get(index), selectable=selectable)
+        for index, change in enumerate(changes)
     ]
 
 
