@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 — 2026-12-15
+
+- Prepare coding requests from the editor menu or six slash shortcuts. Continue
+  from a plan, copy code blocks and inspect recent task activity in the sidebar.
+- Prioritize matching tests or implementation files for attached code and avoid
+  supplying duplicate inferred excerpts of the selected file.
+- Choose additional configured checks for full drafts. Attach a failed check to
+  a new request with a fresh source-sharing prompt.
+- Add a user-level work-site restriction, guard conversation history across
+  destination changes and ignore unrelated VS Code task events during chat.
+
 ## 0.5.6 — 2026-12-12
 
 - Attach a completed terminal command, its exit status and a bounded output excerpt.

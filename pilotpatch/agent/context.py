@@ -58,6 +58,13 @@ you actually inspected and make clear where evidence is missing.
 """
 
 
+def _test_pair(path: str) -> tuple[str, bool]:
+    """Match common implementation/test names without reading additional directories."""
+    stem = PurePosixPath(path).stem
+    base = re.sub(r"(?i:^test_|[._-](?:test|spec)s?$)|(?:Test|Spec)s?$", "", stem)
+    return base.casefold(), base != stem
+
+
 def edit_request(task: str) -> bool:
     """Recognize common edit requests for premature-final recovery only."""
     return audit_edits_requested(task) or bool(
@@ -133,10 +140,19 @@ class ContextBuilder:
         }
         web_request = bool(keywords & {"ui", "ux", "frontend", "visual", "polish", "layout", "css"})
         frontend = {".css", ".scss", ".html", ".jsx", ".tsx", ".vue", ".svelte"}
+        attached = {entry["path"] for entry in editor_context or []}
+        attached_paths = {name.casefold() for name in attached}
+        counterparts = {(base, not test) for base, test in map(_test_pair, attached) if base}
 
         def relevance(name: str) -> int:
+            # Keep selected lines scoped to the explicit attachment rather than
+            # also sending the first 80 lines of the same file as inferred context.
+            if name.casefold() in attached_paths:
+                return 0
             path = PurePosixPath(name.lower())
             score = len(set(re.findall(r"[a-z0-9]{2,}", str(path))) & keywords) * 3
+            if counterparts and _test_pair(name) in counterparts:
+                score += 12
             if name in {"AGENTS.md", "README.md", *markers}:
                 score += 4
             if web_request and path.suffix in frontend:

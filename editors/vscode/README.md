@@ -33,6 +33,28 @@ Read the full setup guide for troubleshooting, managed laptop checks and CLI usa
 
 ## Chat controls
 
+Select **Work account settings** to open the VS Code user preference
+`pilotpatch.requireWorkSurface`. Enable it to restrict editor tasks to the work
+site. With the setting off, the backend configuration controls the destination.
+Always verify the selected account and organization in Edge. When switching between
+personal and work sites, clear the local conversation and start a new chat in Edge.
+
+Type `/` and use the arrow keys and Enter to prepare a prompt. You can still edit it
+and change permissions before sending. Right-click saved code and open the
+**PilotPatch** submenu for selection-aware actions.
+
+| Shortcut | Starting mode | Use it to |
+| --- | --- | --- |
+| `/plan` | Plan | Outline a change and its verification steps |
+| `/explain` | Read only | Trace control flow and edge cases |
+| `/review` | Read only | Inspect the Git working tree |
+| `/fix` | Review and apply | Fix a bug and add a regression test |
+| `/tests` | Review and apply | Write tests using existing conventions |
+| `/refactor` | Review and apply | Simplify code while preserving behavior |
+
+**Task activity** shows up to 40 recent backend events. **Copy code** copies one
+code block and **Copy reply** copies the Markdown answer. Neither runs the code.
+
 Use **Attach active editor** to add the saved file or selected lines, and **Attach files**
 to choose other files in the current project. You can also right-click a selection and choose
 **PilotPatch: Attach File or Selection**. Save the file first. PilotPatch shows the attachments
@@ -46,15 +68,19 @@ from each eligible terminal in memory. The source-sharing confirmation shows the
 working directory, exit status and redacted output before sending.
 
 Choose **Plan** under **Permissions and preview** to have Copilot inspect the project and
-outline an implementation and verification steps. To implement the plan, switch to
-**Review and apply** and send a follow-up in the same conversation.
+outline an implementation and verification steps. **Implement plan** prepares a
+follow-up in **Review and apply**. Review it before sending.
 
 **Review and apply** is the default under **Permissions and preview**. Copilot requests
 local reads and edits as it works. When the draft is ready, expand each file to see
 highlighted lines or use **Open diff** for the native editor comparison. Choose
 which files and individual changes to apply, or click **Discard draft**. Additions, deletions,
 linked renames, and diffs that exceed the inline review limit use file-level selection.
-Run verification after applying the selected edits. **Preview only** shows per-file
+For a full draft, select optional checks under **Run after applying all changes**.
+These come from the operator's `test_commands` configuration. Already queued
+checks appear in the review message. All checks are skipped for partial drafts.
+After a failure, **Fix failed check** attaches the latest turn’s failure evidence
+for a new request. Review the excerpt in the sharing prompt. **Preview only** shows per-file
 diffs for inspection. **Changes and details** links to changed files and files inspected through
 repository tools. Failed checks expand this section and show a bounded excerpt of their output.
 **Change project** appears
@@ -63,7 +89,7 @@ your project before retrying an interrupted turn.
 
 The sidebar holds a recent conversation per project while the VS Code window is open.
 Follow-ups include recent successful exchanges within the context budget. **Clear
-conversation** clears the sidebar history for the current project. Start a new chat
+conversation** clears the sidebar history and pending attachments for the current project. Start a new chat
 in the selected Copilot tab to clear the remote conversation too. Drafts are stored
 in the editor’s local webview state. Chat messages travel to the backend through a
 local pipe. The backend applies source-sharing consent before sending project context.

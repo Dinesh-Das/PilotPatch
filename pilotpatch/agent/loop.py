@@ -100,7 +100,10 @@ class AgentLoop:
         }
         failed = check["exit_code"] != 0 or check["timed_out"]
         if failed:
-            check["output"] = result.get("output", "")[:3000]
+            output = result.get("output", "")
+            check["output"] = output[:3000]
+            if len(output) > 3000:
+                check["truncated"] = True
         self.state["checks"].append(
             redact_value(dict(check, change_count=len(self.state["changes"]), **details))
         )
@@ -125,7 +128,10 @@ class AgentLoop:
                     self._record_check(actual, name=name)
             else:
                 review.setdefault("check_errors", []).append(dict(name=name, **result["error"]))
-            state["receipts"][action.id]["result"] = redact_value(result)
+            # A check chosen in the editor has no earlier model tool receipt.
+            state["receipts"][action.id] = dict(
+                fingerprint=fingerprint(action), result=redact_value(result)
+            )
             state["pending"] = None
             self.store.audit(
                 state, "tool_finished", id=action.id, tool=action.tool, success=result["success"]

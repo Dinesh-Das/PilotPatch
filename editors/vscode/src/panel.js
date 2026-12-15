@@ -10,19 +10,24 @@ function renderPanel(webview, extensionUri, Uri) {
   const nonce = crypto.randomBytes(24).toString('base64');
   const resource = name => escapeAttribute(webview.asWebviewUri(Uri.joinPath(extensionUri, 'media', name)));
   const source = escapeAttribute(webview.cspSource);
+  const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${source}; script-src 'nonce-${nonce}'; img-src ${source}; connect-src 'none'; base-uri 'none'; form-action 'none';">
 <link rel="stylesheet" href="${resource('panel.css')}"><title>PilotPatch</title></head>
 <body>
-<header class="masthead"><h1>PilotPatch</h1><p id="reasoning">Microsoft Copilot Web</p></header>
-<main>
-  <section class="workspace-section" aria-label="Target project">
+<header class="masthead">
+  <div class="brand">${icon('M5 20V4h7a5 5 0 0 1 0 10H5M14 20l6-6m-5 0h5v5')}
+    <h1>PilotPatch</h1><span id="surface" hidden></span></div>
+  <p id="reasoning">Microsoft Copilot Web</p>
+  <div class="workspace-section">
+    ${icon('M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z')}
     <strong id="workspace-name">Checking workspace…</strong>
-    <p id="workspace-path" class="path"></p>
     <button id="workspace" class="text-button" hidden>Change project</button>
-  </section>
+  </div>
+</header>
+<main>
   <section id="project-setup" class="setup" hidden>
     <p>Open the local folder you want PilotPatch to work in.</p>
     <button id="open-folder" class="primary">Open folder</button>
@@ -48,19 +53,24 @@ function renderPanel(webview, extensionUri, Uri) {
     </ol>
     <button id="probe" class="secondary">Test connection</button>
     <p class="subtle">The test sends a short message with no project files. Managed Edge may block loading the extension.</p>
+    <button id="work-settings" class="text-button">Work account settings</button>
   </section>
-  <section class="execution" aria-label="Execution status">
-    <p id="status" role="status" aria-live="polite"></p>
-    <p id="panel-error" role="alert" hidden></p>
-    <button id="stop" type="button" class="secondary" hidden>Stop</button>
+  <section id="starters" hidden>
+    <h2>What are we building?</h2>
+    <button data-action="plan">${icon('M9 6h12M9 12h12M9 18h12M3 5l1 1 2-2M3 11l1 1 2-2M3 18h2')}Plan a change <kbd>/plan</kbd></button>
+    <button data-action="tests">${icon('M9 3h6M10 3v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8')}Write tests <kbd>/tests</kbd></button>
+    <button data-action="review">${icon('M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0M15 15l6 6M8 10l2 2 3-4')}Review my changes <kbd>/review</kbd></button>
   </section>
   <section id="conversation" aria-labelledby="conversation-title" hidden>
     <div class="chat-header"><h2 id="conversation-title">Conversation</h2>
       <button id="clear-chat" type="button" class="text-button">Clear conversation</button></div>
     <div id="messages" role="log" aria-label="Chat messages" tabindex="0"></div>
   </section>
+  <details id="progress" class="progress" hidden><summary>Task activity</summary><ol></ol></details>
   <section id="approval" class="approval" aria-labelledby="approval-title" hidden>
-    <h2 id="approval-title"></h2><p id="approval-message"></p>
+    <h2 id="approval-title"></h2>
+    <details id="outgoing" hidden><summary>Review your message</summary><p></p></details>
+    <p id="approval-message"></p>
     <pre id="approval-diff" aria-label="Proposed change" tabindex="0" hidden></pre>
     <pre id="approval-terminal" aria-label="Terminal evidence" tabindex="0" hidden></pre>
     <div id="file-review" hidden>
@@ -68,30 +78,45 @@ function renderPanel(webview, extensionUri, Uri) {
         <span id="review-count" aria-live="polite"></span>
       </label>
       <div id="review-files" aria-label="Proposed files"></div>
+      <fieldset id="verification" hidden>
+        <legend>Run after applying all changes</legend>
+        <div id="checks"></div>
+        <p class="subtle" id="check-note"></p>
+      </fieldset>
     </div>
     <div class="approval-actions"><button id="approve" type="button" class="primary">Approve</button>
       <button id="decline" type="button" class="secondary">Decline</button></div>
   </section>
-  <section id="activity-section" class="activity" hidden><h2>Recent activity</h2><ol id="activity"></ol></section>
   <footer id="tools" hidden><details><summary>Troubleshooting</summary><div class="tools">
     <button id="repair" class="text-button">Prepare Edge extension files</button>
     <button id="retest" class="text-button" hidden>Test Copilot connection</button>
     <button id="login" class="text-button">Check Microsoft sign-in</button>
     <button id="doctor" class="text-button">Check this laptop</button>
     <button id="settings" class="text-button">Change backend Python</button>
-  </div></details></footer>
+    <button id="work-preference" class="text-button">Work account settings</button>
+  </div>
+  <section id="activity-section" class="activity" hidden><h2>Recent activity</h2><ol id="activity"></ol></section>
+  </details></footer>
 </main>
+<section class="execution" aria-label="Execution status">
+  <p id="status" role="status" aria-live="polite"></p>
+  <p id="panel-error" role="alert" hidden></p>
+  <button id="jump" type="button" class="text-button" hidden>View request</button>
+  <button id="stop" type="button" class="secondary" hidden>Stop</button>
+</section>
 <form id="task-form" hidden>
-    <label for="prompt">Ask a question or request a change</label>
-    <textarea id="prompt" rows="3" maxlength="16000" spellcheck="false" placeholder="How does this project work?" aria-describedby="prompt-help"></textarea>
-    <div class="composer-footer"><span id="prompt-help">Ctrl / ⌘ + Enter to send</span><span id="counter">0 / 16,000</span></div>
-    <div class="context-actions">
-      <button id="attach-active" type="button" class="text-button">Attach active editor</button>
-      <button id="attach-files" type="button" class="text-button">Attach files</button>
-      <button id="attach-terminal" type="button" class="text-button">Attach terminal output</button>
-    </div>
+  <div id="commands" aria-label="Prompt shortcuts" hidden></div>
+  <div class="composer">
     <ul id="attachments" class="attachments" aria-label="Attached editor context" hidden></ul>
-    <details class="task-options"><summary>Permissions and preview</summary><div class="options">
+    <textarea id="prompt" rows="3" maxlength="16000" spellcheck="false" placeholder="Describe a task or type / for shortcuts" aria-label="Ask a question or request a change" aria-describedby="prompt-help"></textarea>
+    <div class="context-actions">
+      <button id="attach-active" type="button" title="Attach active editor" aria-label="Attach active editor">${icon('M8 5H4v14h4M16 5h4v14h-4M9 12h6M12 9v6')}Editor</button>
+      <button id="attach-files" type="button" title="Attach files" aria-label="Attach files">${icon('M20 11L11 20A6 6 0 0 1 3 12L13 2A4 4 0 0 1 19 8L9 18A2 2 0 0 1 6 15L15 6')}Files</button>
+      <button id="attach-terminal" type="button" title="Attach terminal output" aria-label="Attach terminal output">${icon('M4 6l6 6-6 6M12 18h8')}Terminal</button>
+      <button id="run" type="submit" class="primary" title="Send (Ctrl+Enter)">Send</button>
+    </div>
+  </div>
+    <details class="task-options"><summary><span>Permissions and preview</span><strong id="mode-label"></strong></summary><div class="options">
       <div class="mode"><label for="mode">Permissions</label><select id="mode">
         <option value="approve">Review and apply</option><option value="plan">Plan</option>
         <option value="read-only">Read only</option>
@@ -99,7 +124,7 @@ function renderPanel(webview, extensionUri, Uri) {
       <label class="checkbox"><input id="dry-run" type="checkbox"> Preview only</label>
     </div>
     <p id="mode-note" class="subtle">PilotPatch prepares the edits and presents one review before applying them.</p></details>
-    <button id="run" type="submit" class="primary">Send</button>
+    <div class="composer-footer"><span id="prompt-help">Ctrl / ⌘ + Enter to send</span><span id="counter">0 / 16,000</span></div>
 </form>
 <script nonce="${nonce}" src="${resource('panel.js')}"></script></body></html>`;
 }

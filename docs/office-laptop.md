@@ -7,7 +7,7 @@ and use of the intended Microsoft Copilot account for your project.
 
 ## Install it
 
-Transfer the `PilotPatch-Office-0.5.6.zip` produced by `build.cmd` through your
+Transfer the `PilotPatch-Office-0.6.0.zip` produced by `build.cmd` through your
 approved route. Extract it to a local folder you can write to, such as
 `%LOCALAPPDATA%\Programs\PilotPatch`. The bundle contains the Python dependency wheels,
 the VSIX and the source build files. Set up a fresh environment and pairing on each laptop.
@@ -27,6 +27,12 @@ from a manually configured backend to the new installation.
 For script restrictions, see the [manual setup commands](../setup.md#2-install-the-python-backend).
 
 ## Select the work account and agent
+
+In VS Code, open **PilotPatch → Work account settings** and enable
+**Require Work Surface** in User Settings. The extension passes
+`--copilot-surface work` when launching the backend. Repository settings cannot
+change this preference. The CLI still uses its own configuration. The default
+backend destination is personal unless configured below.
 
 1. In `%LOCALAPPDATA%\PilotPatch\config.yaml`, set `copilot_surface: work` and
    `browser_connection: existing-edge`. If the file is missing, create it with

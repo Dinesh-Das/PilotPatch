@@ -7,6 +7,7 @@ import re
 import sys
 from queue import Queue
 from threading import Thread
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import Field, model_validator
@@ -76,6 +77,7 @@ class TerminalContext(StrictModel):
 class ChatRequest(StrictModel):
     prompt: str = Field(min_length=1, max_length=16000)
     conversation: list[Exchange] = Field(max_length=8)
+    conversation_surface: Literal["personal", "work"] | None = None
     review_ui: bool = False
     plan: bool = False
     attachments: list[Attachment] = Field(default_factory=list, max_length=5)
@@ -179,6 +181,7 @@ class EditorConsole:
         message: str,
         *,
         source: bool = False,
+        surface: str | None = None,
         review: bool = False,
         terminal: dict | None = None,
     ) -> bool:
@@ -195,6 +198,7 @@ class EditorConsole:
             message=message,
             diff=diff,
             source=source,
+            **({"surface": surface} if source else {}),
             review=review,
             **({"terminal": terminal} if terminal is not None else {}),
         )
@@ -203,17 +207,23 @@ class EditorConsole:
                 return decision["approved"]
 
     def review_files(
-        self, message: str, changes: list[Change], groups: dict[int, int]
-    ) -> list[Change]:
+        self, message: str, changes: list[Change], groups: dict[int, int], checks: list[str]
+    ) -> tuple[list[Change], list[str]]:
         identifier = uuid4().hex
         files = review_entries(changes, groups, selectable=True)
         self.emit(
-            "approval", id=identifier, message=message, source=False, review=True, files=files
+            "approval",
+            id=identifier,
+            message=message,
+            source=False,
+            review=True,
+            files=files,
+            checks=checks,
         )
         indices = set(range(len(changes)))
         for decision in self._messages(identifier):
             if set(decision) == {"id", "approved"} and decision["approved"] is False:
-                return []
+                return [], []
             if set(decision) == {"id", "open_file"}:
                 index = decision["open_file"]
                 if type(index) is int and index in indices:
@@ -226,7 +236,14 @@ class EditorConsole:
                         after=(change.after or b"").decode("utf-8-sig"),
                     )
                     continue
-            if set(decision) in ({"id", "selected"}, {"id", "selected", "hunks"}):
+            selected_checks = decision.pop("checks", [])
+            if (
+                set(decision) in ({"id", "selected"}, {"id", "selected", "hunks"})
+                and isinstance(selected_checks, list)
+                and len(selected_checks) <= len(checks)
+                and all(type(i) is int and 0 <= i < len(checks) for i in selected_checks)
+                and len(set(selected_checks)) == len(selected_checks)
+            ):
                 selection = decision["selected"]
                 if (
                     isinstance(selection, list)
@@ -242,14 +259,19 @@ class EditorConsole:
                         allowed = {
                             str(index): len(files[index].get("hunks", [])) for index in selected
                         }
-                        if isinstance(partial, dict) and all(
-                            isinstance(items, list)
-                            and 0 < len(items) < allowed.get(file, 0)
+                        if (
+                            isinstance(partial, dict)
                             and all(
-                                type(item) is int and 0 <= item < allowed[file] for item in items
+                                isinstance(items, list)
+                                and 0 < len(items) < allowed.get(file, 0)
+                                and all(
+                                    type(item) is int and 0 <= item < allowed[file]
+                                    for item in items
+                                )
+                                and len(set(items)) == len(items)
+                                for file, items in partial.items()
                             )
-                            and len(set(items)) == len(items)
-                            for file, items in partial.items()
+                            and (not selected_checks or (selected == indices and not partial))
                         ):
                             return [
                                 change.select_hunks(change.hunks(), set(partial[str(index)]))
@@ -257,11 +279,11 @@ class EditorConsole:
                                 else change
                                 for index, change in enumerate(changes)
                                 if index in selected
-                            ]
+                            ], [checks[i] for i in selected_checks]
             self.emit(
                 "review_error",
                 id=identifier,
-                message="Select valid changes and keep linked renames together.",
+                message="Keep linked renames together. Select checks only for a full draft.",
             )
 
     def _messages(self, identifier: str):

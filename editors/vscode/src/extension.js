@@ -30,14 +30,17 @@ function activate(context) {
     await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
     controller.publish();
   }));
-  context.subscriptions.push(vscode.commands.registerCommand('pilotpatch.attachActive', async () => {
-    if (await controller.handle({type: 'attach-active'})) {
-      await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
-    } else {
-      const error = controller.state.error || (controller.state.phase === 'error' && controller.state.message);
-      if (error) void vscode.window.showWarningMessage(error);
-    }
-  }));
+  for (const action of ['attachActive', 'explain', 'fix', 'tests', 'refactor']) {
+    context.subscriptions.push(vscode.commands.registerCommand(`pilotpatch.${action}`, async () => {
+      if (await controller.handle({type: 'attach-active'})) {
+        if (action !== 'attachActive') controller.suggest(action);
+        await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
+      } else {
+        const error = controller.state.error || (controller.state.phase === 'error' && controller.state.message);
+        if (error) void vscode.window.showWarningMessage(error);
+      }
+    }));
+  }
   context.subscriptions.push(vscode.commands.registerCommand('pilotpatch.attachTerminal', async () => {
     await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
     await controller.handle({type: 'attach-terminal'});

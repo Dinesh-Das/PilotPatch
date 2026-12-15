@@ -78,6 +78,98 @@ async def publish(page, **overrides):
 
 
 @pytest.mark.browser
+async def test_coding_shortcuts_preserve_drafts_and_never_submit(editor_panel):
+    page, _ = editor_panel
+    await page.set_viewport_size({"width": 350, "height": 660})
+    await publish(page, verified=True, workOnly=True, message="")
+    assert await page.get_by_text("Work only", exact=True).is_visible()
+    (ROOT / "artifacts").mkdir(exist_ok=True)
+    await page.screenshot(path=str(ROOT / "artifacts/pilotpatch-start.png"))
+    prompt = page.locator("#prompt")
+    await prompt.fill("Add CSV export")
+    await page.locator('[data-action="plan"]').click()
+    assert (await prompt.input_value()).endswith("Add CSV export")
+    assert await page.locator("#mode").input_value() == "plan"
+    await prompt.fill("/ex")
+    await prompt.press("Enter")
+    assert await page.locator("#mode").input_value() == "read-only"
+    assert (await prompt.input_value()).startswith("Explain")
+    preset = dict(id="c" * 32, action="tests")
+    await prompt.fill("Cover missing dates")
+    for _ in range(2):
+        await publish(page, verified=True, preset=preset)
+    assert (await prompt.input_value()).count("Add focused tests") == 1
+    assert (await prompt.input_value()).endswith("Cover missing dates")
+    assert await page.locator("#mode").input_value() == "approve"
+    assert not await page.evaluate("window.panelMessages.some(m=>m.type==='chat')")
+
+
+@pytest.mark.browser
+async def test_plan_code_copy_and_repair_are_user_initiated(editor_panel):
+    page, _ = editor_panel
+    await page.set_viewport_size({"width": 380, "height": 800})
+    turn = dict(
+        id="a" * 32,
+        plan=True,
+        surface="work",
+        user="Plan a fix for missing dates",
+        progress=["[1] Copilot requested read_file"],
+        reply="Handle empty dates before parsing.\n```python\nif not date:\n    return None\n```",
+    )
+    await publish(page, chat=[turn], verified=True, message="")
+    await page.get_by_text("Copy code").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == dict(
+        type="copy-reply", id=turn["id"], text="if not date:\n    return None"
+    )
+    await page.get_by_text("Implement plan").click()
+    assert (await page.locator("#prompt").input_value()).startswith("Implement")
+    assert not await page.evaluate("window.panelMessages.some(m=>m.type==='chat')")
+    await page.locator("#prompt").fill("")
+    turn.update(
+        plan=False,
+        reviewStatus="applied",
+        user="Fix empty dates and add tests",
+        checks=[dict(exit_code=1, current=True, name="unit", output="Expected None, got ''")],
+    )
+    await publish(page, chat=[turn], verified=True, message="")
+    await page.screenshot(path=str(ROOT / "artifacts/pilotpatch-check.png"))
+    await page.get_by_text("Fix failed check", exact=True).click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == dict(
+        type="attach-check", id=turn["id"], check=0
+    )
+    turn["checks"] = [
+        dict(exit_code=1, current=False, name="unit"),
+        dict(exit_code=0, current=True, name="unit"),
+    ]
+    await publish(page, chat=[turn], verified=True, message="")
+    assert await page.get_by_text("1 check passed", exact=True).is_visible()
+    assert not await page.get_by_text("Fix failed check", exact=True).is_visible()
+
+
+@pytest.mark.browser
+async def test_additional_checks_require_a_full_draft(editor_panel):
+    page, _ = editor_panel
+    await page.set_viewport_size({"width": 320, "height": 560})
+    approval = dict(
+        id="f" * 32,
+        review=True,
+        checks=["unit", "lint"],
+        files=[dict(id=i, path=f"file{i}.py", kind="modified", diff="+test") for i in range(2)],
+    )
+    await publish(page, busy=True, verified=True, operation="chat", approval=approval)
+    lint = page.get_by_role("checkbox", name="lint")
+    await lint.check()
+    box = page.get_by_role("checkbox", name="Include file1.py")
+    await box.uncheck()
+    assert await lint.is_disabled()
+    await box.check()
+    await page.get_by_role("button", name="Apply 2 files").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == dict(
+        type="review-apply", id=approval["id"], files=[0, 1], checks=[1]
+    )
+
+
+@pytest.mark.browser
 async def test_panel_empty_setup_then_keyboard_submission(editor_panel):
     page, _ = editor_panel
     assert not await page.get_by_role("button", name="Send", exact=True).is_visible()

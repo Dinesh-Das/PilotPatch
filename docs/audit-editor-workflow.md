@@ -1,6 +1,20 @@
 # PilotPatch editor workflow audit
 
-December 11, 2026
+## December 15 review in 0.6.0
+
+| Priority | Finding | Change and remaining limit |
+| --- | --- | --- |
+| High | A change to the backend destination could carry forward the local conversation from the other site. | The editor records the site for each turn. The backend rejects a mismatch before consent. Users can require the work site in User Settings. The site alone cannot establish tenant or account identity. |
+| High | Editor tasks without a run ID could match a chat whose ID was also undefined. A task ending could clear chat state during an approval. | Require a PilotPatch task and a matching nonempty run ID. Regression tests exercise unrelated start, exit and close events. |
+| High | A saved selection could also contribute the first 80 lines of the same file through automatic ranking. | Exclude the attached path from inferred excerpts and prioritize matching tests or implementation files. Subsequent repository reads and full audits still have their stated scope. |
+| Medium | A missed model request left no way to choose a configured test at review time. | Offer up to 100 additional configured checks. Resolve indices locally and validate the complete selection before writing. A partial draft skips checks. Failure follow-ups use the existing evidence preview and consent path. |
+| Medium | Switching from code to chat required a manual prompt and hidden permission selection. | The editor submenu and slash shortcuts prepare editable requests. The composer shows the mode, and project changes reset it to review. |
+
+The shortcuts use the existing Copilot Web tool loop. The activity log shows backend
+events, including tool requests. Only recorded changes and check results establish
+what actually ran. The local conversation remains window-scoped. A fresh Edge chat
+is still needed to separate remote conversations. The live acceptance procedure
+below covers the remaining account and comparative coding checks.
 
 ## December 12 follow-up in 0.5.6
 
@@ -16,7 +30,9 @@ reply probe. The backend timed out waiting for the selected Edge tab to connect.
 before PilotPatch loaded because the installed V8 binary and snapshot versions differed. Both
 account-bound editing runs remain open.
 
-The comparison uses the current VS Code extensions for Antigravity, Codex and Claude Code,
+## Original review from December 11, 2026
+
+The comparison uses the VS Code extensions for Antigravity, Codex and Claude Code,
 and Cursor’s local agent workflow. It covers context selection, planning, editing, review and
 verification. The comparison is based on published product documentation. Model quality
 requires a separate benchmark with the same tasks and repository snapshots.

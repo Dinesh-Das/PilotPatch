@@ -2,7 +2,7 @@
 const path = require('node:path');
 const actions = new Set(['ready', 'configure', 'use-setup-python', 'workspace', 'open-folder', 'stop',
   'connect', 'edge-setup', 'login', 'probe', 'doctor', 'history', 'copy-extension', 'copy-pairing',
-  'clear-chat', 'attach-active', 'attach-files', 'attach-terminal', 'detach-terminal']);
+  'clear-chat', 'work-settings', 'attach-active', 'attach-files', 'attach-terminal', 'detach-terminal']);
 const modes = new Set(['approve', 'read-only', 'auto-edit', 'plan']);
 const reviewId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 const fileId = value => Number.isInteger(value) && value >= 0 && value < 1000;
@@ -30,16 +30,29 @@ function parseRequest(input) {
       reviewId(input.id) && fileId(input.file)) {
     return {type: input.type, id: input.id, file: input.file};
   }
+  if (input.type === 'attach-check' && Object.keys(input).length === 3 &&
+      reviewId(input.id) && fileId(input.check)) return input;
+  if (input.type === 'preset-used' && Object.keys(input).length === 2 && reviewId(input.id)) return input;
+  if (input.type === 'copy-reply' && Object.keys(input).length === 3 && reviewId(input.id) &&
+      typeof input.text === 'string' && input.text.length <= 40000) return input;
   if (input.type === 'review-open' || input.type === 'review-apply') {
     if (reviewId(input.id)) {
       if (input.type === 'review-open' && Object.keys(input).length === 3 && fileId(input.file)) {
         return {type: input.type, id: input.id, file: input.file};
       }
-      if (input.type === 'review-apply' && Object.keys(input).every(key => ['type', 'id', 'files', 'hunks'].includes(key)) &&
+      if (input.type === 'review-apply' && Object.keys(input).every(key => ['type', 'id', 'files', 'hunks', 'checks'].includes(key)) &&
           Array.isArray(input.files) &&
           input.files.length > 0 && input.files.length <= 1000 && input.files.every(fileId)) {
         const files = [...new Set(input.files)];
         const request = {type: input.type, id: input.id, files};
+        if (input.checks !== undefined) {
+          const checks = input.checks;
+          if (!Array.isArray(checks) || !checks.length || checks.length > 100 ||
+              !checks.every(id => fileId(id) && id < 100) || new Set(checks).size !== checks.length) {
+            throw new Error('Invalid verification selection.');
+          }
+          request.checks = checks;
+        }
         if (input.hunks === undefined) return request;
         if (input.hunks && typeof input.hunks === 'object' && !Array.isArray(input.hunks) &&
             Object.entries(input.hunks).every(([file, items]) => files.some(value => String(value) === file) &&
@@ -56,7 +69,7 @@ function parseRequest(input) {
   return {type: input.type};
 }
 
-function buildInvocation(executable, project, request) {
+function buildInvocation(executable, project, request, workOnly = false) {
   for (const value of [executable, project]) {
     if (typeof value !== 'string' || value.includes('\0') ||
         !(path.isAbsolute(value) || path.win32.isAbsolute(value))) throw new Error('Select absolute local paths.');
@@ -64,6 +77,7 @@ function buildInvocation(executable, project, request) {
   // The target project's Python files and inherited PYTHONPATH cannot bootstrap
   // the backend before its consent and permission checks run.
   const args = ['-I', '-m', 'pilotpatch', '--project', project];
+  if (workOnly) args.push('--copilot-surface', 'work');
   if (request.type === 'chat') {
     args.push('--mode', request.mode === 'plan' ? 'read-only' : request.mode);
     if (request.dryRun) args.push('--dry-run');

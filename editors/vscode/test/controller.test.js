@@ -48,6 +48,89 @@ function fixture(overrides = {}) {
 }
 const chat = {type: 'chat', prompt: 'Explain the controls', mode: 'approve', dryRun: false};
 
+test('ordinary editor task events cannot complete or interrupt an active chat', async () => {
+  const f = fixture();
+  await f.controller.handle(chat);
+  const event = {execution: {task: {definition: {type: 'npm'}}}, exitCode: 0};
+  for (const name of ['start', 'end', 'close']) f.listeners[name](event);
+  assert.equal(f.controller.active.type, 'chat');
+  assert.equal(f.controller.state.busy, true);
+  assert.equal(f.controller.state.phase, 'preparing');
+});
+
+test('work-only comes from user settings and mismatched consent cannot be approved', async () => {
+  const f = fixture();
+  f.api.workspace.getConfiguration = () => ({
+    inspect: name => ({globalValue: name === 'pythonPath' ? process.execPath : true, workspaceValue: false}),
+  });
+  await f.controller.handle(chat);
+  const [first] = f.chats, id = 'c'.repeat(32);
+  assert.ok(f.updates.at(-1).workOnly);
+  assert.match(first.invocation.args.join(' '), /--copilot-surface work/);
+  first.message({type: 'approval', id, source: true, surface: 'personal'});
+  await f.controller.handle({type: 'decision', id, approved: true});
+  assert.deepEqual(first.decisions, []);
+  assert.match(f.updates.at(-1).error, /Work Copilot/);
+  await f.controller.handle({type: 'decision', id, approved: false});
+  assert.deepEqual(first.decisions, [{id, approved: false}]);
+});
+
+test('only checks offered for the current full draft can be selected', async () => {
+  const f = fixture();
+  await f.controller.handle(chat);
+  const [first] = f.chats, id = 'd'.repeat(32);
+  const files = [{id: 0, path: 'code.py', hunks: ['one', 'two']}, {id: 1, path: 'test.py'}];
+  first.message({type: 'approval', id, files, checks: ['unit']});
+  const request = {type: 'review-apply', id, files: [0, 1], checks: [0]};
+  for (const invalid of [{files: [1]}, {hunks: {0: [1]}}, {checks: [1]}, {checks: [0, 0]}, {checks: ['test']}]) {
+    await f.controller.handle({...request, ...invalid});
+    assert.deepEqual(first.decisions, []);
+  }
+  await f.controller.handle(request);
+  assert.deepEqual(first.decisions, [{id, selected: [0, 1], checks: [0]}]);
+});
+
+test('copy is limited to recorded reply text and preserves the current task outcome', async () => {
+  const f = fixture(), id = 'b'.repeat(32);
+  const writes = [];
+  f.api.env.clipboard = {writeText: async value => writes.push(value)};
+  f.api.window.setStatusBarMessage = () => {};
+  f.controller.chats.set(f.controller.currentFolder().uri.toString(), [{id, reply: 'note\r\nline 1\r\nline 2'}]);
+  f.controller.update('stopped', 'Check the interrupted write.');
+  const request = {type: 'copy-reply', id, text: 'line 1\nline 2'};
+  await f.controller.handle({...request, text: 'different'});
+  await f.controller.handle({...request, id: 'f'.repeat(32)});
+  await f.controller.handle(request);
+  assert.deepEqual(writes, [request.text]);
+  assert.equal(f.controller.state.message, 'Check the interrupted write.');
+});
+
+test('repair drafts use only current failed evidence and carry the destination to the next turn', async () => {
+  const f = fixture();
+  await f.controller.handle(chat);
+  const [first] = f.chats, id = 'a'.repeat(32);
+  first.message({type: 'session', id, surface: 'work'});
+  for (let index = 0; index < 50; index++) first.message({type: 'progress', message: String(index)});
+  first.message({type: 'reply', result: {
+    copilot: {summary: 'Proposed change'}, files_changed: ['code.py'],
+    checks: [{exit_code: 0}, {exit_code: 1, current: false},
+      {exit_code: 1, current: true, name: 'unit', output: 'AssertionError', argv: ['private-args']}],
+  }});
+  first.close(0);
+  assert.equal(f.updates.at(-1).chat[0].progress.length, 40);
+  for (const check of [0, 1, 3]) {
+    await f.controller.handle({type: 'attach-check', id, check});
+    assert.equal(f.controller.terminalAttachments.size, 0);
+  }
+  await f.controller.handle({type: 'attach-check', id, check: 2});
+  assert.equal(f.chats.length, 1);
+  assert.equal(f.updates.at(-1).preset.action, 'repair');
+  await f.controller.handle({...chat, prompt: 'Fix this failure.'});
+  assert.equal(f.chats[1].request.conversation_surface, 'work');
+  assert.equal(f.chats[1].request.terminal.output, 'AssertionError');
+  assert.ok(!JSON.stringify(f.chats[1].request).includes('private-args'));
+});
+
 test('uses selected saved lines in the chat pipe and retains context until a session starts', async () => {
   const f = fixture();
   const root = f.controller.currentFolder().uri.fsPath;

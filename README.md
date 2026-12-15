@@ -4,6 +4,20 @@ PilotPatch is a local coding assistant for Windows. It uses Microsoft Copilot We
 explain a project, answer follow-up questions, propose edits and run checks you approve.
 The VS Code sidebar shows the conversation and asks for source sharing, edit and command approvals.
 
+For an office deployment, enable **PilotPatch › Require Work Surface** in VS Code
+User Settings and select the approved work account in Edge. The setting restricts
+the destination site. Verify the organization and agent in the tab before sharing.
+See the [office installation guide](docs/office-laptop.md).
+
+## Code in the editor
+
+Right-click saved code and use **PilotPatch** to explain, fix, refactor or write tests.
+Type `/` in chat for shortcuts. Every shortcut prepares a draft you can edit before sending.
+Use **Plan** to explore a change, then **Implement plan** for a reviewable patch.
+Select files or individual changes in the diff. With the full draft selected, you
+can also pick configured checks to run after applying. **Fix failed check** attaches
+the failure to a new draft that needs its own sharing confirmation.
+
 ## Start in VS Code
 
 From the PilotPatch folder in PowerShell:

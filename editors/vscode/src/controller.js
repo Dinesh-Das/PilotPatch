@@ -70,6 +70,10 @@ class Controller {
 
   python() { return this.configuredPython() || this.registeredPython(); }
 
+  workOnly() {
+    return this.vscode.workspace.getConfiguration('pilotpatch').inspect('requireWorkSurface')?.globalValue === true;
+  }
+
   currentFolder() {
     const folders = this.vscode.workspace.workspaceFolders || [];
     return folders.find(folder => folder.uri.toString() === this.folder) || folders[0];
@@ -82,6 +86,8 @@ class Controller {
     const registered = this.registeredPython();
     this.notify({...this.state, workspace: folder?.name || '', project: folder?.uri.fsPath || '',
       operation: this.active?.type,
+      workOnly: this.workOnly(), preset: this.preset?.key === key ? this.preset : undefined,
+      progress: this.active?.key === key ? this.active?.progress : undefined,
       chat: this.chats.get(key) || [], approval: this.active?.key === key ? this.active?.approval : undefined,
       attachments: this.attachments.get(key) || [],
       terminal: this.terminalAttachments.get(key)?.name,
@@ -227,6 +233,30 @@ class Controller {
     else this.publish();
   }
 
+  suggest(action) {
+    this.preset = {id: crypto.randomBytes(16).toString('hex'), key: this.requireLocalFolder().uri.toString(), action};
+    this.publish();
+  }
+
+  attachCheck({id, check}) {
+    const key = this.requireLocalFolder().uri.toString();
+    if (this.state.busy || this.terminalAttachments.has(key)) {
+      throw new Error('Finish the current task and remove any attached terminal output first.');
+    }
+    const turn = this.chats.get(key)?.at(-1);
+    const result = turn?.id === id && turn.checks?.[check];
+    if (!result || result.current === false || !(result.timed_out || Number.isInteger(result.exit_code) && result.exit_code !== 0)) {
+      throw new Error('Choose a failed check from the latest turn.');
+    }
+    // Reuse the terminal evidence preview and redaction path. Keep argv local.
+    this.terminalAttachments.set(key, {
+      name: 'Failed check', cwd: result.cwd || '.', exit_code: result.exit_code ?? null,
+      command: (result.timed_out ? 'Timed out · ' : '') + (result.name || 'Previous project command'),
+      output: result.output || '', clipped: Boolean(result.truncated),
+    });
+    this.suggest('repair');
+  }
+
   async openSource({id, file}) {
     const folder = this.requireLocalFolder();
     const turn = this.chats.get(folder.uri.toString())?.find(item => item.id === id);
@@ -254,6 +284,23 @@ class Controller {
     try {
       const request = parseRequest(input);
       if (request.type === 'ready') return this.publish();
+      if (request.type === 'work-settings') {
+        return await this.vscode.commands.executeCommand('workbench.action.openSettings', 'pilotpatch.requireWorkSurface');
+      }
+      if (request.type === 'preset-used') {
+        if (this.preset?.id === request.id) this.preset = undefined;
+        return;
+      }
+      if (request.type === 'attach-check') return this.attachCheck(request);
+      if (request.type === 'copy-reply') {
+        const key = this.requireLocalFolder().uri.toString();
+        const turn = this.chats.get(key)?.find(item => item.id === request.id);
+        if (request.text && turn?.reply?.replace(/\r\n/g, '\n').includes(request.text)) {
+          await this.vscode.env.clipboard.writeText(request.text);
+          this.vscode.window.setStatusBarMessage('PilotPatch · Copied to clipboard', 1800);
+        }
+        return;
+      }
       if (request.type === 'decision') return this.decide(request);
       if (request.type === 'review-open' || request.type === 'review-apply') return this.review(request);
       if (request.type === 'open-source') return await this.openSource(request);
@@ -263,7 +310,11 @@ class Controller {
       if (['attach-terminal', 'detach-terminal'].includes(request.type)) return await this.attachTerminal(request.type);
       if (request.type === 'clear-chat') {
         if (this.state.busy) throw new Error('Stop the current operation before clearing the conversation.');
-        this.chats.delete(this.currentFolder()?.uri.toString());
+        const key = this.currentFolder()?.uri.toString();
+        this.chats.delete(key);
+        this.terminalAttachments.delete(key);
+        this.attachments.delete(key);
+        this.preset = undefined;
         return this.update('idle', 'Conversation cleared in VS Code. For a fresh Copilot chat, start one in Edge.');
       }
       if (this.state.busy && ['configure', 'use-setup-python', 'workspace', 'open-folder'].includes(request.type)) {
@@ -320,7 +371,7 @@ class Controller {
       if (!folder || folder.uri.scheme !== 'file') throw new Error('Open a local project folder first.');
       const python = this.python();
       if (!python) throw new Error('Select the Python executable from your PilotPatch installation.');
-      const invocation = buildInvocation(python, folder.uri.fsPath, request);
+      const invocation = buildInvocation(python, folder.uri.fsPath, request, this.workOnly());
       if (!(await fs.stat(python)).isFile()) {
         throw new Error('Backend Python is not a file. Rerun Windows setup or select installed Python.');
       }
@@ -358,6 +409,7 @@ class Controller {
     }));
     // The protocol's first line is at most one MiB, including JSON escapes.
     const payload = {prompt: request.prompt, conversation, review_ui: true};
+    if (chat.at(-1)?.surface) payload.conversation_surface = chat.at(-1).surface;
     if (request.mode === 'plan') payload.plan = true;
     const attachments = this.attachments.get(key) || [];
     const dirty = this.dirtyFiles();
@@ -368,7 +420,7 @@ class Controller {
     if (terminal) payload.terminal = terminal;
     while (conversation.length && Buffer.byteLength(JSON.stringify(payload)) > 1000000) conversation.shift();
     const active = {type: 'chat', key, chat, user: request.prompt, attachments, terminal: terminal?.name,
-      plan: payload.plan, openDiffs: new Set()};
+      plan: payload.plan, openDiffs: new Set(), progress: []};
     this.active = active;
     active.transport = this.launchChat(invocation, payload,
       message => this.chatMessage(active, message),
@@ -386,6 +438,9 @@ class Controller {
   decide({id, approved}) {
     const active = this.currentApproval(id);
     if (!active || (approved && active.approval.files)) return;
+    if (approved && active.approval.source && this.workOnly() && active.approval.surface !== 'work') {
+      throw new Error('Work Copilot is required. Decline and retry with the matching backend and work tab.');
+    }
     active.approval = undefined;
     active.transport.decide({id, approved});
     this.update('running', approved ? 'Approved. Continuing…' : 'Declined. Waiting for Copilot…');
@@ -403,6 +458,10 @@ class Controller {
     }
     const selected = new Set(request.files);
     const files = entries.filter(file => selected.has(file.id));
+    if (request.checks && (files.length !== entries.length || request.hunks ||
+        request.checks.some(index => !active.approval.checks?.[index]))) {
+      throw new Error('Choose configured checks only when applying the full draft.');
+    }
     if (files.length !== selected.size || entries.some(file => file.group != null &&
         selected.has(file.id) !== selected.has(file.group))) {
       throw new Error('Keep linked rename files together and select from this review.');
@@ -418,6 +477,7 @@ class Controller {
     if (unsaved) throw new Error(`Save or discard unsaved edits in ${unsaved.path} before applying.`);
     active.approval = undefined;
     active.transport.decide({id: request.id, selected: request.files,
+      ...(request.checks ? {checks: request.checks} : {}),
       ...(request.hunks ? {hunks: request.hunks} : {})});
     this.update('running', 'Applying the selected changes…');
   }
@@ -434,7 +494,7 @@ class Controller {
   chatMessage(active, message) {
     if (this.active !== active || (active.stopping && !['error', 'stopped'].includes(message.type))) return;
     if (message.type === 'approval' && typeof message.id === 'string') {
-      active.approval = message;
+      active.approval = message.source ? {...message, prompt: active.user} : message;
       active.openDiffs.clear();
       this.update('running', message.source ? 'Approve source sharing to send.' :
         message.review ? 'The draft is ready to review.' : 'Review Copilot’s request below.');
@@ -454,7 +514,7 @@ class Controller {
       this.state = {...this.state, error: message.message};
       this.publish();
     } else if (message.type === 'session' && !active.turn) {
-      active.turn = {id: message.id, user: active.user, attachments: active.attachments,
+      active.turn = {id: message.id, surface: message.surface, user: active.user, attachments: active.attachments,
         terminal: active.terminal, plan: active.plan, previews: []};
       this.attachments.delete(active.key);
       this.terminalAttachments.delete(active.key);
@@ -463,6 +523,10 @@ class Controller {
       this.chats.set(active.key, active.chat);
       this.publish();
     } else if (message.type === 'progress') {
+      if (active.progress.at(-1) !== message.message) {
+        active.progress.push(message.message);
+        if (active.progress.length > 40) active.progress.shift();
+      }
       this.update('running', message.message);
     } else if (message.type === 'preview' && active.turn) {
       const previews = active.turn.previews;
@@ -478,6 +542,7 @@ class Controller {
   chatClosed(active, code) {
     if (this.active !== active) return;
     const outcome = active.outcome;
+    if (active.turn) active.turn.progress = active.progress;
     this.active = undefined;
     if (code === 0 && active.turn && outcome?.type === 'reply') {
       const result = outcome.result;
@@ -504,7 +569,10 @@ class Controller {
     this.update(stopped ? 'stopped' : declined ? 'idle' : 'error', message, false);
   }
 
-  matches(event) { return this.active && event.execution.task.definition.runId === this.active.id; }
+  matches(event) {
+    const task = event.execution.task.definition;
+    return Boolean(this.active?.id && task.type === 'pilotpatch' && task.runId === this.active.id);
+  }
   started(event) {
     if (this.matches(event)) this.update('running', this.active.starting ||
       'Running a setup or diagnostic task in the terminal.', true);

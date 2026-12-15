@@ -93,6 +93,7 @@ async def test_resume_completed_task_is_local(tmp_path, monkeypatch):
         "stale",
         "select-files",
         "select-hunks",
+        "choose-check",
         "partial-error",
     ],
 )
@@ -130,7 +131,7 @@ class FixtureCopilot:
         elif '"staged": true' in text and '"id": "write2"' in text:
             message = dict(type='tool_call', id='write3', tool='write_file',
                            arguments=dict(path='details.txt', content='Details\\n'))
-        elif '"staged": true' in text and '"id": "write3"' in text:
+        elif '"staged": true' in text and '"id": "write3"' in text and decision != 'choose-check':
             message = dict(type='tool_call', id='verify', tool='run_tests',
                            arguments=dict(name='unit'))
         else:
@@ -210,11 +211,12 @@ cli.main()
                 output="\x1b[31mfailed\x1b[0m\n",
             ),
         )
-        if decision in {"select-files", "select-hunks"}:
+        if decision in {"select-files", "select-hunks", "choose-check"}:
             request["review_ui"] = True
         await send(request)
         source = await read("approval")
         assert source["source"] is True
+        assert source["surface"] == "personal"
         assert "Editor context: input.py:2" in source["message"]
         assert "seed = 41" not in source["message"]
         assert source["terminal"]["output"] == "failed\n"
@@ -228,6 +230,18 @@ cli.main()
             answer = await read("reply")
             assert answer["result"]["dry_run"] is True
             assert answer["result"]["files_changed"] == []
+        elif decision == "choose-check":
+            assert (await read("session"))["surface"] == "personal"
+            edit = await read("approval")
+            assert edit["checks"] == ["unit"]
+            for selected, checks in [([0], [0]), ([0, 1], [True]), ([0, 1], [1]), ([0, 1], [0, 0])]:
+                await send(dict(id=edit["id"], selected=selected, checks=checks))
+                await read("review_error")
+                assert not (project / "answer.py").exists()
+            await send(dict(id=edit["id"], selected=[0, 1], checks=[0]))
+            reply = (await read("reply"))["result"]
+            assert reply["review_status"] == "applied"
+            assert [(c["name"], c["exit_code"]) for c in reply["checks"]] == [("unit", 0)]
         elif decision == "select-hunks":
             edit = await read("approval")
             assert len(edit["files"][0]["hunks"]) == 2
@@ -245,6 +259,7 @@ cli.main()
             assert edit["source"] is False
             assert edit["review"] is True
             if decision == "select-files":
+                assert edit["checks"] == []
                 answer_file, details_file = edit["files"]
                 assert answer_file["path"] == "answer.py"
                 assert details_file["path"] == "details.txt"
@@ -307,13 +322,35 @@ cli.main()
             "partial-error": 1,
         }.get(decision, 0)
         assert (project / "answer.py").exists() is (
-            decision in {"approve-edit", "select-files", "partial-error"}
+            decision in {"approve-edit", "select-files", "partial-error", "choose-check"}
         )
     finally:
         child.stdin.close()
         if child.returncode is None:
             child.kill()
             await child.wait()
+
+
+async def test_editor_rejects_cross_destination_context_before_consent(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pilotpatch import cli
+    from pilotpatch.config import Config
+    from pilotpatch.ui.editor import ChatRequest, EditorConsole
+
+    events = []
+    monkeypatch.setattr(
+        EditorConsole,
+        "start",
+        lambda self: ChatRequest(prompt="Continue", conversation=[], conversation_surface="work"),
+    )
+    monkeypatch.setattr(
+        EditorConsole, "emit", lambda self, kind, **data: events.append((kind, data))
+    )
+    args = SimpleNamespace(project=tmp_path, dry_run=False, arguments=[], share_code=False)
+    assert await cli._editor_chat(args, Config(), None) == 1
+    assert [kind for kind, _ in events] == ["error"]
+    assert "destination changed" in events[0][1]["message"]
 
 
 async def test_login_reports_sign_in_separately_from_chat_service_error(tmp_path, monkeypatch):

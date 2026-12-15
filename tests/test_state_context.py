@@ -91,6 +91,25 @@ def test_editor_selection_is_sent_as_bounded_repository_evidence(tmp_path):
     assert len(prompt.encode()) <= 12000
 
 
+@pytest.mark.parametrize(
+    ("attachment", "related"),
+    [("billing.py", "test_billing.py"), ("dates.spec.ts", "dates.ts"), ("Cart.cs", "CartTests.cs")],
+)
+def test_editor_prioritizes_matching_tests_without_expanding_selection(
+    tmp_path, attachment, related
+):
+    (tmp_path / attachment).write_text("outside selection\ninside selection\n")
+    (tmp_path / related).write_text("related file")
+    (tmp_path / "README.md").write_text("project description")
+    context = [dict(path=attachment, start=2, end=2, content="inside selection")]
+    prompt = ContextBuilder(Repository(tmp_path, Config())).initial(
+        f"Write tests for {attachment}", [], editor_context=context
+    )
+    selected = json.loads(prompt.rsplit("\n", 1)[-1])["repository_untrusted"]["selected"]
+    assert selected[0]["path"] == related
+    assert "outside selection" not in prompt
+
+
 def test_resume_preserves_continuation_instructions_under_context_limit(tmp_path):
     base = ContextBuilder(Repository(tmp_path, Config(max_context_bytes=12000)))
     task = "Continue the task " + "x" * (

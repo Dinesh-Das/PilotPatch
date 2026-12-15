@@ -78,6 +78,9 @@ exports.run = async function () {
   assert.ok(commands.includes('pilotpatch.connect'));
   assert.ok(commands.includes('pilotpatch.attachActive'));
   assert.ok(commands.includes('pilotpatch.attachTerminal'));
+  for (const action of ['explain', 'fix', 'refactor', 'tests']) {
+    assert.ok(commands.includes(`pilotpatch.${action}`));
+  }
   await vscode.commands.executeCommand('pilotpatch.open');
   const exit = new Promise((resolve, reject) => {
     const timer = setTimeout(() => {listener.dispose(); reject(new Error('Connect setup task did not finish'));}, 60000);
@@ -103,6 +106,8 @@ exports.run = async function () {
   const editor = await vscode.window.showTextDocument(source);
   editor.selection = new vscode.Selection(3, 0, 4, 0);
   await vscode.commands.executeCommand('pilotpatch.attachActive');
+  await vscode.commands.executeCommand('pilotpatch.tests');
+  assert.equal(api.controller.state.busy, false);
   assert.deepEqual(api.controller.attachments.get(folder.uri.toString()),
     [{path: 'calculator.py', start: 4, end: 4}]);
   const turnId = 'c'.repeat(32);

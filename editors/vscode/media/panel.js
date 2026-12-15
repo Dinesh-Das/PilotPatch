@@ -12,6 +12,53 @@
   let selectedFiles = new Set();
   let selectedHunks = {};
   let previousAttachments;
+  let usedPreset;
+  let commandIndex = 0;
+  const commands = element('commands');
+  const recipes = {
+    plan: ['Plan a change', 'plan', 'Plan the implementation and verification steps for '],
+    explain: ['Explain code', 'read-only', 'Explain how this code works, including its inputs, control flow and edge cases.'],
+    fix: ['Fix a bug', 'approve', 'Fix the bug in this code. Identify the root cause and add a regression test.'],
+    tests: ['Write tests', 'approve', 'Add focused tests for this code using the project’s existing test patterns. Cover happy paths, errors and edge cases.'],
+    refactor: ['Refactor code', 'approve', 'Refactor this code for clarity while preserving its behavior and public interface. Verify with tests.'],
+    review: ['Review my changes', 'read-only', 'Review my working tree using Git status and diff. Identify regressions and missing tests with file and line references.'],
+    implement: ['Implement plan', 'approve', 'Implement the preceding plan. Inspect the current files, make the changes and verify the result.'],
+    repair: ['Fix failed check', 'approve', 'Fix the failure shown in the attached check output. Inspect the relevant code and tests, address the root cause and verify the fix.'],
+  };
+
+  function useRecipe(action, fromMenu = false) {
+    if (state.busy || !Object.hasOwn(recipes, action)) return;
+    const [, permission, task] = recipes[action];
+    const existing = fromMenu ? '' : prompt.value;
+    const next = existing ? task.trimEnd() + '\n' + existing : task;
+    if (next.length > prompt.maxLength) {
+      element('panel-error').hidden = false;
+      element('panel-error').textContent = 'Shorten your draft before adding a shortcut.';
+      return;
+    }
+    mode.value = permission;
+    if (permission !== 'approve') dryRun.checked = false;
+    prompt.value = next;
+    commands.hidden = true;
+    prompt.focus();
+    renderDraft();
+  }
+
+  function suggestCommands() {
+    commands.replaceChildren();
+    commandIndex = 0;
+    if (!state.busy && /^\/\w*$/.test(prompt.value)) {
+      for (const [action, [label]] of Object.entries(recipes)) {
+        if (['implement', 'repair'].includes(action) || !('/' + action).startsWith(prompt.value)) continue;
+        const button = add(commands, 'button', '/' + action);
+        button.type = 'button';
+        add(button, 'span', label);
+        button.addEventListener('click', () => useRecipe(action, true));
+      }
+    }
+    commands.hidden = !commands.childElementCount;
+    commands.firstChild?.classList.add('selected');
+  }
   const draft = api.getState();
   if (draft && typeof draft.prompt === 'string') prompt.value = draft.prompt.slice(0, 16000);
   if (draft && ['approve', 'plan', 'read-only', 'auto-edit'].includes(draft.mode)) mode.value = draft.mode;
@@ -26,10 +73,14 @@
     element('run').disabled = state.busy || !state.workspace || !state.configured ||
       !state.trusted || state.remote || !prompt.value.trim();
     dryRun.disabled = state.busy || mode.value === 'plan';
+    element('mode-label').textContent = dryRun.checked && mode.value !== 'plan' ? 'Preview only' : mode.selectedOptions[0].text;
+    element('mode-label').classList.toggle('automatic', mode.value === 'auto-edit' && !dryRun.checked);
+    if (state.busy) commands.hidden = true;
+    prompt.readOnly = Boolean(state.approval?.source);
     element('mode-note').textContent = mode.value === 'plan' ? 'Explore the project and outline changes and verification.' :
       dryRun.checked ? 'Preview edits only. Commands will not run.' :
       mode.value === 'read-only' ? 'Explore source only. Edits and commands are denied.' :
-      mode.value === 'auto-edit' ? 'File edits apply automatically. Commands still need approval.' :
+      mode.value === 'auto-edit' ? 'File edits apply automatically. Commands require approval unless preauthorized.' :
       'PilotPatch prepares the edits and presents one review before applying them.';
     api.setState({prompt: prompt.value, mode: mode.value, dryRun: dryRun.checked,
       project: state.project || draft?.project, review: state.approval?.files ?
@@ -39,6 +90,10 @@
   function submit(event) {
     event?.preventDefault();
     if (element('run').disabled) return;
+    if (!commands.hidden) {
+      commands.children[commandIndex].click();
+      return;
+    }
     element('run').disabled = true;
     submitted = {text: prompt.value, project: state.project, last: state.chat?.at(-1)?.id};
     api.postMessage({type: 'chat', prompt: prompt.value, mode: mode.value,
@@ -94,14 +149,28 @@
     }
   }
 
-  function markdown(parent, reply) {
+  function copyButton(parent, turn, label, text) {
+    const button = add(parent, 'button', label, 'text-button copy');
+    button.type = 'button';
+    button.addEventListener('click', () => api.postMessage({type: 'copy-reply', id: turn.id, text: text()}));
+  }
+
+  function markdown(parent, turn) {
     let code, list, paragraph;
-    for (const line of reply.split(/\r?\n/)) {
+    for (const line of turn.reply.split(/\r?\n/)) {
       if (/^\s*```/.test(line)) {
-        code = code ? undefined : add(add(parent, 'pre', ''), 'code', '');
+        if (code) code = undefined;
+        else {
+          const block = add(parent, 'div', '', 'snippet');
+          const bar = add(block, 'div', '', 'snippet-heading');
+          add(bar, 'span', line.trim().slice(3, 35).trim() || 'Code');
+          const snippet = add(add(block, 'pre', ''), 'code', '');
+          copyButton(bar, turn, 'Copy code', () => snippet.textContent);
+          code = snippet;
+        }
         list = paragraph = undefined;
       } else if (code) {
-        code.append(document.createTextNode(`${line}\n`));
+        code.append(document.createTextNode((code.hasChildNodes() ? '\n' : '') + line));
       } else if (!line.trim()) {
         list = paragraph = undefined;
       } else {
@@ -236,6 +305,9 @@
     const partial = Object.keys(selectedHunks).length;
     all.checked = size === files.length && !partial;
     all.indeterminate = size > 0 && !all.checked;
+    element('verification').disabled = !all.checked;
+    element('check-note').textContent = all.checked ? 'Optional checks run local code with your permissions.' :
+      'Checks are skipped for partial changes.';
     element('review-count').textContent = `${size} of ${files.length} files selected${partial ? ` · ${partial} partial` : ''}`;
     element('approve').textContent = `Apply ${size} ${size === 1 ? 'file' : 'files'}`;
     element('approve').disabled = size === 0;
@@ -249,25 +321,50 @@
     }
   }
 
+  function showProgress(details, steps) {
+    details.hidden = !steps?.length;
+    const list = details.querySelector('ol');
+    list.replaceChildren();
+    if (!steps?.length) return;
+    details.querySelector('summary').textContent = `Task activity · ${steps.length} recent ${steps.length === 1 ? 'event' : 'events'}`;
+    for (const step of steps) add(list, 'li', step);
+  }
+
   function renderChat(chat, canRun) {
     const log = element('messages'), scroll = log.closest('main');
     element('conversation').hidden = !canRun || !chat.length;
     element('clear-chat').disabled = state.busy;
+    element('starters').hidden = !canRun || !state.verified || state.busy || chat.length > 0;
+    for (const button of log.querySelectorAll('.follow-up')) {
+      button.disabled = state.busy || Boolean(button.dataset.check && state.terminal);
+    }
     const snapshot = JSON.stringify(chat);
     if (snapshot === previousChat) return;
     previousChat = snapshot;
     log.replaceChildren();
     for (const turn of chat) {
       const row = add(log, 'article', '', 'turn');
-      add(row, 'strong', 'You');
       add(row, 'p', turn.user, 'utterance user-text');
       if (turn.attachments?.length) {
         add(row, 'p', `Attached ${turn.attachments.map(attachmentLabel).join(', ')}`, 'subtle');
       }
       if (turn.terminal) add(row, 'p', `Terminal · ${turn.terminal}`, 'subtle');
+      if (turn.progress?.length) {
+        const activity = add(row, 'details', '', 'progress');
+        add(activity, 'summary', '');
+        add(activity, 'ol', '');
+        showProgress(activity, turn.progress);
+      }
       if (turn.reply) {
-        add(row, 'strong', turn.plan ? 'Copilot plan' : 'Copilot');
-        markdown(add(row, 'div', '', 'utterance reply'), turn.reply);
+        const heading = add(row, 'div', '', 'reply-heading');
+        add(heading, 'strong', turn.plan ? 'Copilot plan' : 'Copilot');
+        copyButton(heading, turn, 'Copy reply', () => turn.reply.replace(/\r\n/g, '\n'));
+        markdown(add(row, 'div', '', 'utterance reply'), turn);
+        if (turn.plan && turn === chat.at(-1)) {
+          const implement = add(row, 'button', 'Implement plan', 'secondary follow-up');
+          implement.disabled = state.busy;
+          implement.addEventListener('click', () => useRecipe('implement'));
+        }
       }
       if (turn.audit) {
         const audit = turn.audit;
@@ -294,6 +391,12 @@
         applied: 'Changes applied', partially_applied: 'Selected changes applied',
         no_draft: 'No changes drafted'}[turn.reviewStatus];
       if (reviewStatus) add(row, 'p', reviewStatus, 'review-status');
+      const current = turn.checks?.filter(check => check.current !== false) || [];
+      if (current.length && !turn.checkErrors?.length && current.every(check => check.exit_code === 0 && !check.timed_out)) {
+        add(row, 'p', current.length === 1 ? '1 check passed' : `${current.length} checks passed`, 'check-ok');
+      } else if (turn.files?.length && !current.length && !turn.error && !turn.checkErrors?.length) {
+        add(row, 'p', 'No checks ran against the final changes.', 'subtle');
+      }
       if (turn.locations?.length || turn.files?.length || turn.proposed?.length || turn.checks?.length || turn.skippedChecks?.length ||
           turn.checkErrors?.length || turn.notes?.length || turn.previews?.length || turn.dryRun) {
         const details = add(row, 'details', '');
@@ -322,11 +425,20 @@
           }
         }
         if (turn.reviewFiles) renderReviewFiles(add(details, 'div', '', 'preview-files'), turn.reviewFiles);
-        for (const check of turn.checks || []) {
+        for (const [index, check] of (turn.checks || []).entries()) {
           const status = check.timed_out ? 'Timed out' : `Exit ${check.exit_code}`;
           const freshness = check.current === false ? ' · Before later edits' : '';
-          add(details, 'p', `${status}${freshness} · ${check.name || check.argv.join(' ')}`);
+          const failed = check.timed_out || check.exit_code !== 0;
+          add(details, 'p', `${status}${freshness} · ${check.name || check.argv?.join(' ') || 'Command'}`,
+            failed ? 'turn-error' : 'check-ok');
           if (check.output) add(details, 'pre', check.output);
+          if (check.truncated) add(details, 'p', 'Output clipped.', 'subtle');
+          if (failed && !freshness && turn === chat.at(-1) && (check.timed_out || Number.isInteger(check.exit_code))) {
+            const fix = add(details, 'button', 'Fix failed check', 'secondary follow-up');
+            fix.dataset.check = 'true';
+            fix.disabled = state.busy || Boolean(state.terminal);
+            fix.addEventListener('click', () => api.postMessage({type: 'attach-check', id: turn.id, check: index}));
+          }
         }
         for (const name of turn.skippedChecks || []) add(details, 'p', `Skipped check ${name}`);
         for (const check of turn.checkErrors || []) add(details, 'p', `${check.name} · ${check.message}`);
@@ -347,6 +459,8 @@
     element('file-review').hidden = !approval?.files;
     element('approval-title').textContent = approval?.source ? 'Share with Microsoft Copilot Web' :
       approval?.review ? 'Review changes' : 'Review proposed action';
+    element('outgoing').hidden = !approval?.source || !approval.prompt;
+    element('outgoing').querySelector('p').textContent = approval?.prompt || '';
     element('approval-message').textContent = approval?.message || '';
     element('approval-diff').textContent = approval?.diff || '';
     element('approval-diff').hidden = !approval?.diff;
@@ -362,6 +476,16 @@
     for (const id of ['approve', 'decline']) element(id).disabled = !approval;
     if (allowed && approval && approval.id !== previousApproval) {
       if (approval.files) {
+        const checks = element('checks');
+        checks.replaceChildren();
+        element('verification').hidden = !approval.checks?.length;
+        for (const [index, name] of (approval.checks || []).entries()) {
+          const label = add(checks, 'label', '', 'checkbox');
+          const box = add(label, 'input', '');
+          box.type = 'checkbox';
+          box.value = index;
+          add(label, 'span', name);
+        }
         const saved = draft?.review?.id === approval.id ? draft.review.selected : null;
         selectedFiles = new Set(approval.files.map(file => file.id).filter(id => !saved || saved.includes(id)));
         selectedHunks = saved ? draft.review.hunks || {} : {};
@@ -381,6 +505,8 @@
       if (!selectedFiles.size) return;
       const request = {type: 'review-apply', id: state.approval.id, files: [...selectedFiles]};
       if (Object.keys(selectedHunks).length) request.hunks = selectedHunks;
+      const checks = [...element('checks').querySelectorAll('input:checked')].map(box => Number(box.value));
+      if (checks.length && element('review-all').checked) request.checks = checks;
       api.postMessage(request);
     } else {
       api.postMessage({type: 'decision', id: state.approval.id, approved});
@@ -396,7 +522,29 @@
     renderDraft();
   });
   element('task-form').addEventListener('submit', submit);
+  for (const button of document.querySelectorAll('#starters button')) {
+    button.addEventListener('click', () => useRecipe(button.dataset.action));
+  }
+  element('jump').addEventListener('click', () => element('approval').scrollIntoView({block: 'start'}));
+  prompt.addEventListener('input', suggestCommands);
   prompt.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (!commands.hidden) {
+      const items = commands.children;
+      if (event.key === 'Escape') commands.hidden = true;
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        items[commandIndex].click();
+        return;
+      }
+      if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+        event.preventDefault();
+        items[commandIndex].classList.remove('selected');
+        commandIndex = (commandIndex + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[commandIndex].classList.add('selected');
+        items[commandIndex].scrollIntoView({block: 'nearest'});
+      }
+    }
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submit(event);
   });
   for (const input of [prompt, mode, dryRun]) input.addEventListener('input', renderDraft);
@@ -409,11 +557,19 @@
   element('repair').addEventListener('click', () => send('connect'));
   element('retest').addEventListener('click', () => send('probe'));
   element('settings').addEventListener('click', () => send('configure'));
+  for (const id of ['work-settings', 'work-preference']) {
+    element(id).addEventListener('click', () => send('work-settings'));
+  }
   window.addEventListener('message', event => {
     if (event.data?.type !== 'state') return;
     const lastProject = state.project || draft?.project;
     state = event.data;
-    if (lastProject && state.project !== lastProject) prompt.value = '';
+    if (lastProject && state.project !== lastProject) {
+      prompt.value = '';
+      mode.value = 'approve';
+      dryRun.checked = false;
+      commands.hidden = true;
+    }
     const lastTurn = state.chat?.at(-1);
     const lastMode = state.chat?.filter(turn => turn.reasoningMode).at(-1)?.reasoningMode;
     const label = {think_deeper: 'Think Deeper', auto: 'Auto', current: 'Mode unverified'}[lastMode];
@@ -425,7 +581,14 @@
     }
     if (!state.busy) submitted = undefined;
     element('workspace-name').textContent = state.workspace || 'No project open';
-    element('workspace-path').textContent = state.project || '';
+    element('workspace-name').title = state.project || '';
+    const surface = state.approval?.surface || lastTurn?.surface;
+    const badge = element('surface');
+    badge.hidden = !surface && !state.workOnly;
+    badge.textContent = state.approval?.surface === 'personal' ? 'Personal' :
+      state.workOnly ? 'Work only' : surface === 'work' ? 'Work' : 'Personal';
+    badge.title = state.workOnly ? 'Work site required. Verify your account in Edge.' :
+      'Destination of the current request or last turn. Verify the selected account in Edge.';
     const allowed = state.trusted && !state.remote;
     const canRun = allowed && Boolean(state.workspace) && state.configured;
     element('workspace').hidden = !allowed || !state.multiRoot;
@@ -434,6 +597,7 @@
     element('backend-override').hidden = !canRun || !state.backendOverride;
     element('use-setup-python').disabled = state.busy;
     element('connection').hidden = !canRun || state.verified;
+    element('work-preference').hidden = !state.verified;
     element('retest').hidden = !state.verified;
     element('connect-intro').hidden = state.prepared;
     element('edge-steps').hidden = !state.prepared;
@@ -447,8 +611,10 @@
     element('panel-error').hidden = !state.error;
     element('panel-error').textContent = state.error || '';
     element('stop').hidden = !state.busy;
+    element('jump').hidden = !canRun || !state.approval;
     element('stop').disabled = state.phase === 'preparing' || state.phase === 'stopping';
     renderChat(state.chat || [], canRun);
+    showProgress(element('progress'), state.progress);
     renderApproval(state.approval, canRun);
     renderAttachments();
     for (const id of ['connect', 'login', 'probe', 'doctor', 'workspace', 'settings',
@@ -468,6 +634,11 @@
       list.append(row);
     }
     element('activity-section').hidden = !list.childElementCount;
+    if (canRun && !state.busy && state.preset && state.preset.id !== usedPreset) {
+      usedPreset = state.preset.id;
+      useRecipe(state.preset.action);
+      api.postMessage({type: 'preset-used', id: usedPreset});
+    }
     renderDraft();
   });
   renderDraft();

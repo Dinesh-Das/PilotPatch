@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from uuid import uuid4
 
 import yaml
 from filelock import FileLock, Timeout
@@ -16,6 +17,7 @@ from pilotpatch import __version__
 from pilotpatch.agent.audit import audit_request
 from pilotpatch.agent.context import edit_request
 from pilotpatch.agent.loop import AgentLoop
+from pilotpatch.agent.protocol import ToolCall
 from pilotpatch.agent.state import SessionStore
 from pilotpatch.browser.bridge import DEFAULT_PORT, pairing
 from pilotpatch.browser.diagnostics import loopback_listener_status
@@ -161,7 +163,22 @@ async def _task(
             names_to_run = ", ".join(tools.deferred_tests)
             summary += f"\n\nAfter all files are applied, PilotPatch will run {names_to_run}."
         if output.supports_file_review:
-            changes = output.review_files(summary, changes, review_repo.review_groups(changes))
+            available = [
+                name
+                for name, argv in config.test_commands.items()
+                if argv
+                and 0 < len(name) <= 100
+                and name not in tools.deferred_tests
+                and redact(name) == name
+                and name.isprintable()
+            ][:100]
+            changes, selected_checks = output.review_files(
+                summary, changes, review_repo.review_groups(changes), available
+            )
+            for name in selected_checks:
+                tools.deferred_tests[name] = ToolCall(
+                    type="tool_call", tool="run_tests", id=uuid4().hex, arguments={"name": name}
+                )
         else:
             output.preview("".join(item.diff() for item in changes))
             if not output.confirm(
@@ -289,6 +306,11 @@ async def _editor_chat(args, config, store) -> int:
         if args.arguments or args.share_code:
             raise ValueError("Editor messages and source approvals must come from the editor")
         request = output.start()
+        if request.conversation_surface and request.conversation_surface != config.copilot_surface:
+            raise ValueError(
+                "Copilot destination changed. Clear the conversation and start a fresh chat "
+                "in Edge before sharing with a different destination."
+            )
         if request.plan and (config.permission_mode != "read-only" or args.dry_run):
             raise ValueError("Plan mode requires read-only permissions")
         repo = Repository(args.project, config)
@@ -312,6 +334,7 @@ async def _editor_chat(args, config, store) -> int:
             + attachment_scope
             + ("\n\nReview the attached terminal command and output below." if terminal else ""),
             source=True,
+            surface=config.copilot_surface,
             terminal=terminal,
         ):
             output.emit("declined", message="Message was not sent. Source sharing was declined.")
@@ -324,7 +347,7 @@ async def _editor_chat(args, config, store) -> int:
             args.dry_run and config.permission_mode != "read-only"
         )
         store.save(state)
-        output.emit("session", id=state["id"])
+        output.emit("session", id=state["id"], surface=config.copilot_surface)
         result = await _task(
             args,
             config,

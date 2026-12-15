@@ -1,33 +1,40 @@
 {
   "name": "pilotpatch",
   "displayName": "PilotPatch",
-  "description": "Chat about your workspace and review changes from Microsoft Copilot Web.",
-  "version": "0.5.6",
+  "description": "Plan, write and test code with Microsoft Copilot Web. Review individual changes before applying them.",
+  "version": "0.6.0",
   "publisher": "pilotpatch-local",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/Dinesh-Das/PilotPatch.git",
-    "directory": "editors/vscode"
-  },
+  "repository": {"type": "git", "url": "https://github.com/Dinesh-Das/PilotPatch.git", "directory": "editors/vscode"},
   "homepage": "https://github.com/Dinesh-Das/PilotPatch#prompt-from-vs-code-or-cursor",
   "bugs": {"url": "https://github.com/Dinesh-Das/PilotPatch/issues"},
   "engines": {"vscode": "^1.85.0"},
-  "categories": ["Other"],
+  "categories": ["AI", "Programming Languages"],
   "extensionKind": ["workspace"],
   "main": "./src/extension.js",
   "activationEvents": ["onView:pilotpatch.promptView", "onStartupFinished"],
   "capabilities": {
-    "untrustedWorkspaces": {"supported": false, "description": "PilotPatch runs local code and tools; trust the workspace before running it."},
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "PilotPatch runs local code and tools; trust the workspace before running it."
+    },
     "virtualWorkspaces": {"supported": false, "description": "PilotPatch requires a local filesystem and Microsoft Edge."}
   },
   "contributes": {
-    "taskDefinitions": [{"type": "pilotpatch", "required": ["runId"], "properties": {
-      "runId": {"type": "string", "description": "Unique local PilotPatch invocation."}
-    }}],
+    "taskDefinitions": [
+      {
+        "type": "pilotpatch",
+        "required": ["runId"],
+        "properties": {"runId": {"type": "string", "description": "Unique local PilotPatch invocation."}}
+      }
+    ],
     "commands": [
       {"command": "pilotpatch.open", "title": "PilotPatch: Open Chat"},
       {"command": "pilotpatch.attachActive", "title": "PilotPatch: Attach File or Selection"},
+      {"command": "pilotpatch.explain", "title": "PilotPatch: Explain Code"},
+      {"command": "pilotpatch.fix", "title": "PilotPatch: Fix Code"},
+      {"command": "pilotpatch.tests", "title": "PilotPatch: Write Tests"},
+      {"command": "pilotpatch.refactor", "title": "PilotPatch: Refactor Code"},
       {"command": "pilotpatch.attachTerminal", "title": "PilotPatch: Attach Terminal Output"},
       {"command": "pilotpatch.configure", "title": "PilotPatch: Select Backend Python"},
       {"command": "pilotpatch.connect", "title": "PilotPatch: Open Edge Setup"},
@@ -35,16 +42,33 @@
       {"command": "pilotpatch.probe", "title": "PilotPatch: Test Copilot Connection"},
       {"command": "pilotpatch.doctor", "title": "PilotPatch: Check Setup"}
     ],
-    "menus": {"editor/context": [{"command": "pilotpatch.attachActive",
-      "when": "resourceScheme == file && isWorkspaceTrusted", "group": "navigation"}],
-      "terminal/context": [{"command": "pilotpatch.attachTerminal", "when": "isWorkspaceTrusted"}]},
+    "submenus": [{"id": "pilotpatch.code", "label": "PilotPatch"}],
+    "menus": {
+      "editor/context": [{"submenu": "pilotpatch.code", "when": "resourceScheme == file && isWorkspaceTrusted", "group": "navigation"}],
+      "pilotpatch.code": [
+        {"command": "pilotpatch.attachActive", "group": "1_context"},
+        {"command": "pilotpatch.explain", "group": "2_code@1"},
+        {"command": "pilotpatch.fix", "group": "2_code@2"},
+        {"command": "pilotpatch.tests", "group": "2_code@3"},
+        {"command": "pilotpatch.refactor", "group": "2_code@4"}
+      ],
+      "terminal/context": [{"command": "pilotpatch.attachTerminal", "when": "isWorkspaceTrusted"}]
+    },
     "viewsContainers": {"activitybar": [{"id": "pilotpatch", "title": "PilotPatch", "icon": "media/pilotpatch.svg"}]},
     "views": {"pilotpatch": [{"id": "pilotpatch.promptView", "name": "Chat with your project", "type": "webview"}]},
     "configuration": {
       "title": "PilotPatch",
       "properties": {
+        "pilotpatch.requireWorkSurface": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Require the Microsoft Copilot work site for editor tasks. Verify your organization and account in the selected Edge tab. When off, use the backend configuration."
+        },
         "pilotpatch.pythonPath": {
-          "type": "string", "default": "", "scope": "machine",
+          "type": "string",
+          "default": "",
+          "scope": "machine",
           "description": "Optional absolute path to the installed backend Python. Windows setup registers a backend automatically. Set overrides in User Settings."
         }
       }
@@ -52,9 +76,18 @@
   },
   "scripts": {"test": "node --test test/*.test.js"},
   "files": [
-    "src/chat.js", "src/controller.js", "src/extension.js", "src/panel.js", "src/request.js", "src/review-diff.js",
+    "src/chat.js",
+    "src/controller.js",
+    "src/extension.js",
+    "src/panel.js",
+    "src/request.js",
+    "src/review-diff.js",
     "src/terminal-context.js",
-    "media/panel.css", "media/panel.js", "media/pilotpatch.svg", "README.md", "LICENSE"
+    "media/panel.css",
+    "media/panel.js",
+    "media/pilotpatch.svg",
+    "README.md",
+    "LICENSE"
   ],
   "devDependencies": {}
 }
