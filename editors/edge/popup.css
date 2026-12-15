@@ -15,4 +15,6 @@ button, .primary { padding: 8px 12px; border: 1px solid #728a99; border-radius: 
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid #f0cd78; outline-offset: 3px; }
 #disconnect { margin-top: 16px; font-size: 12px; }
+#destination { font-size: 13px; font-weight: 600; color: #8ce3d3; }
+#work-link { display: block; margin-top: 12px; color: #bdd0d9; }
 #error { color: #ffc0b5; }

@@ -5,6 +5,16 @@ const driverVersion = 5;
 const connectAlarm = "pilotpatch-connect";
 let running = false;
 let wakeRequested = false;
+let reconnectTimer;
+let reconnectUntil = 0;
+let reconnectDelay = 1000;
+
+// A backend listens only while a command runs. Cover the short gap between
+// choosing a tab, checking readiness and sending the next user-initiated task.
+function expectBackend() {
+  reconnectUntil = Date.now() + 25000;
+  reconnectDelay = 1000;
+}
 let popupAction = Promise.resolve();
 const ready = Promise.all([
   chrome.storage.local.setAccessLevel({accessLevel: "TRUSTED_CONTEXTS"}),
@@ -84,8 +94,10 @@ async function operate(tabId, command, selected, authorizeCommit) {
 
 async function pump() {
   if (running) return;
+  clearTimeout(reconnectTimer);
   running = true;
   let connected = false;
+  let selectedTab = false;
   try {
     await ready;
     const {pair, client} = await chrome.storage.local.get(["pair", "client"]);
@@ -94,6 +106,7 @@ async function pump() {
     );
     if (!pair || !client || client !== selectedClient || !selection || !Number.isInteger(tabId)) return;
     if (!await chrome.tabs.get(tabId).catch(() => null)) return;
+    selectedTab = true;
     const identity = {client: `${client}:${selection}`, tab: tabId, protocol: 2,
       driver: driverVersion, probe_receipts: true};
     const auth = {key: await PilotPatchConnection.key(pair.token)};
@@ -158,6 +171,7 @@ async function pump() {
     // A listener only exists during a local PilotPatch command.
   } finally {
     if (connected) {
+      expectBackend();
       await Promise.allSettled([
         chrome.action.setBadgeText({text: ""}),
         chrome.storage.session.remove("connectedSelection")
@@ -165,6 +179,11 @@ async function pump() {
     }
     running = false;
     if (wakeRequested) { wakeRequested = false; void pump(); }
+    else if (selectedTab && Date.now() + reconnectDelay < reconnectUntil) {
+      // Start a new authenticated handshake only. Never retry a result or submission.
+      reconnectTimer = setTimeout(pump, reconnectDelay);
+      reconnectDelay = Math.min(5000, reconnectDelay * 2);
+    }
   }
 }
 
@@ -191,6 +210,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         throw new Error("That tab is no longer on Copilot. Choose an open Copilot tab.");
       }
       const selectedClient = client || crypto.randomUUID();
+      expectBackend();
       if (!client) await chrome.storage.local.set({client: selectedClient});
       const previous = await chrome.storage.session.get(["tabId", "selectedClient"]);
       if (previous.tabId !== tab.id || previous.selectedClient !== selectedClient) {
@@ -199,6 +219,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       wakeRequested = running;
       void pump();
     } else if (message?.type === "disconnect") {
+      reconnectUntil = 0;
+      clearTimeout(reconnectTimer);
       await chrome.storage.session.clear();
       await chrome.storage.local.remove(["pair", "client", "tabId"]);
     } else if (message?.type === "wake") {

@@ -255,13 +255,56 @@ test('uses actual task exit events and does not label exit zero as tests passed'
 
 test('stopping terminates only the owned task and waits for its end event', async () => {
   const f = fixture();
-  await f.controller.handle({type: 'probe'});
+  await f.controller.handle({type: 'doctor'});
   await f.controller.handle({type: 'stop'});
   assert.equal(f.terminated(), 1);
   assert.equal(f.updates.at(-1).phase, 'stopping');
   f.listeners.end({execution: f.tasks[0], exitCode: undefined});
   assert.equal(f.updates.at(-1).phase, 'stopped');
   assert.equal(f.updates.at(-1).busy, false);
+});
+
+test('readiness uses no draft and only a verified probe can mark the reply tested', async () => {
+  const f = fixture();
+  await f.controller.handle({type: 'status'});
+  const check = f.chats[0];
+  assert.equal(check.request, undefined);
+  assert.equal(f.tasks.length, 0);
+  assert.deepEqual(check.invocation.args.slice(-2), ['--editor-events', 'status']);
+  check.message({type: 'connection', stage: 'account', surface: 'work', message: 'Checking sign-in'});
+  assert.equal(f.updates.at(-1).stage, 'account');
+  check.message({type: 'checked', surface: 'work', verified: false});
+  check.close(0);
+  assert.equal(f.controller.state.ready, true);
+  assert.equal(f.controller.state.verified, false);
+  await f.controller.handle({type: 'probe'});
+  f.chats[1].close(0);
+  assert.equal(f.controller.state.phase, 'error');
+  assert.equal(f.controller.state.verified, false);
+  await f.controller.handle({type: 'probe'});
+  await f.controller.handle({type: 'stop'});
+  assert.ok(f.chats[2].stopped);
+  f.chats[2].message({type: 'checked', surface: 'work', verified: true});
+  f.chats[2].close(0);
+  assert.equal(f.controller.state.phase, 'stopped');
+  assert.equal(f.controller.state.verified, false);
+});
+
+test('connection failure before the first submit keeps attachments and clears stale verification', async () => {
+  const f = fixture();
+  f.controller.markReady('work', true);
+  const key = f.controller.currentFolder().uri.toString();
+  f.controller.attachments.set(key, [{path: 'app.py'}]);
+  await f.controller.handle(chat);
+  f.chats[0].message({type: 'connection', stage: 'edge', surface: 'work', message: 'Waiting'});
+  f.chats[0].message({type: 'error', message: 'Select a work tab.'});
+  f.chats[0].close(1);
+  const state = f.updates.at(-1);
+  assert.equal(state.message, 'Select a work tab.');
+  assert.equal(state.verified, false);
+  assert.deepEqual(state.attachments, [{path: 'app.py'}]);
+  assert.deepEqual(state.chat, []);
+  assert.equal(f.chats.length, 1);
 });
 
 test('stopping chat preserves recorded changes and the interrupted file', async () => {
@@ -296,7 +339,8 @@ test('uses the registered backend and copies only paths for successful setup', a
   assert.equal(clipboard, path.join(home, 'edge-pairing.json'));
   await f.controller.handle({type: 'probe'});
   assert.equal(f.updates.at(-1).operation, 'probe');
-  f.listeners.end({execution: f.tasks[1], exitCode: 0});
+  f.chats[0].message({type: 'checked', surface: 'work', verified: true});
+  f.chats[0].close(0);
   assert.equal(f.updates.at(-1).verified, true);
   assert.equal(f.updates.at(-1).busy, false);
 });
@@ -320,5 +364,5 @@ test('offers the setup backend when a manual Python setting points elsewhere', a
   await f.controller.handle({type: 'use-setup-python'});
   assert.equal(f.updates.at(-1).backendOverride, false);
   await f.controller.handle({type: 'probe'});
-  assert.equal(f.tasks[0].task.execution.executable, process.execPath);
+  assert.equal(f.chats[0].invocation.executable, process.execPath);
 });

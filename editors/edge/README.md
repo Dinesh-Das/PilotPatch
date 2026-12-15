@@ -14,11 +14,13 @@ browser session.
    if asked. Open **Copilot** in that profile and sign in.
 4. Click **Use this tab**. One open Copilot tab is already highlighted. If several
    are open, choose the one you intend to use.
-5. In VS Code, click **Test connection**, or run `copilot.cmd probe`. If VS Code is
-   waiting for Edge, open the PilotPatch toolbar popup to check for the local task.
+5. Start a task in VS Code or click **Check readiness** to check the tab without
+   sending a message. **Test connection** or `copilot.cmd probe` verifies a real reply.
+   If VS Code is waiting for Edge, open the popup and click **Check connection**.
 
-The toolbar popup stays in the current window and offers **Open Copilot in a new tab**
-if there is no Copilot chat in this profile. **Edge linked to VS Code** and the **ON**
+The toolbar popup shows the candidate site's hostname. **Open work Copilot**
+is available even if a personal chat is already open. Select the new tab explicitly.
+**Edge linked to VS Code** and the **ON**
 badge indicate that the local bridge is active. **Copilot reply verified** shows the
 time of the last successful test for the selected tab. It stays visible after the
 test finishes. Confirm the intended tab again after an Edge restart.

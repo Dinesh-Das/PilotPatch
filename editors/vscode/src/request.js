@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const actions = new Set(['ready', 'configure', 'use-setup-python', 'workspace', 'open-folder', 'stop',
-  'connect', 'edge-setup', 'login', 'probe', 'doctor', 'history', 'copy-extension', 'copy-pairing',
+  'connect', 'edge-setup', 'login', 'probe', 'status', 'doctor', 'history', 'copy-extension', 'copy-pairing',
   'clear-chat', 'work-settings', 'attach-active', 'attach-files', 'attach-terminal', 'detach-terminal']);
 const modes = new Set(['approve', 'read-only', 'auto-edit', 'plan']);
 const reviewId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
@@ -84,7 +84,9 @@ function buildInvocation(executable, project, request, workOnly = false) {
     args.push('editor-chat');
   } else if (request.type === 'edge-setup') {
     args.push('connect', '--open-edge');
-  } else if (['connect', 'login', 'probe', 'doctor', 'history'].includes(request.type)) {
+  } else if (request.type === 'probe' || request.type === 'status') {
+    args.push('--editor-events', request.type);
+  } else if (['connect', 'login', 'doctor', 'history'].includes(request.type)) {
     args.push(request.type);
   } else throw new Error('This action does not launch a backend process.');
   return {executable, args, cwd: project};

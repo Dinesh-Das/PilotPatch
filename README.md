@@ -31,8 +31,10 @@ From the PilotPatch folder in PowerShell:
    **Enter**, then click **Select Folder**.
 2. Open **PilotPatch** from Edge's Extensions menu. Choose the pairing file printed
    by setup if asked. Open Copilot, sign in, and click **Use this tab** in PilotPatch.
-3. Open your project in VS Code, click **PilotPatch**, then **Test connection**.
-   When Copilot replies, ask a question or request a change and click **Send**.
+3. Open your project in VS Code. Select saved code and press **Ctrl+Alt+P**,
+   or click **PilotPatch** and describe a task. Click **Send** or press **Ctrl+Enter**.
+   **Check readiness** checks the selected tab without a message. **Test connection**
+   verifies a real reply. Both are optional before a task.
 4. Click **Share and send** if authorized. Read Copilot’s reply in the sidebar, then
    ask a follow-up or review the draft. Expand a file for highlighted changes, or
    click **Open diff** to compare both versions in VS Code. **Apply** writes the

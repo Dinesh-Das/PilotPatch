@@ -24,8 +24,11 @@ function activate(context) {
   }));
   for (const [command, type] of Object.entries({
     'pilotpatch.configure': 'configure', 'pilotpatch.login': 'login', 'pilotpatch.connect': 'edge-setup',
-    'pilotpatch.probe': 'probe', 'pilotpatch.doctor': 'doctor',
-  })) context.subscriptions.push(vscode.commands.registerCommand(command, () => controller.handle({type})));
+    'pilotpatch.probe': 'probe', 'pilotpatch.checkReady': 'status', 'pilotpatch.doctor': 'doctor',
+  })) context.subscriptions.push(vscode.commands.registerCommand(command, async () => {
+    if (type === 'status' || type === 'probe') await vscode.commands.executeCommand('pilotpatch.open');
+    await controller.handle({type});
+  }));
   context.subscriptions.push(vscode.commands.registerCommand('pilotpatch.open', async () => {
     await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
     controller.publish();
@@ -33,7 +36,7 @@ function activate(context) {
   for (const action of ['attachActive', 'explain', 'fix', 'tests', 'refactor']) {
     context.subscriptions.push(vscode.commands.registerCommand(`pilotpatch.${action}`, async () => {
       if (await controller.handle({type: 'attach-active'})) {
-        if (action !== 'attachActive') controller.suggest(action);
+        controller.suggest(action);
         await vscode.commands.executeCommand('workbench.view.extension.pilotpatch');
       } else {
         const error = controller.state.error || (controller.state.phase === 'error' && controller.state.message);

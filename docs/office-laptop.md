@@ -7,7 +7,7 @@ and use of the intended Microsoft Copilot account for your project.
 
 ## Install it
 
-Transfer the `PilotPatch-Office-0.6.0.zip` produced by `build.cmd` through your
+Transfer the `PilotPatch-Office-0.6.1.zip` produced by `build.cmd` through your
 approved route. Extract it to a local folder you can write to, such as
 `%LOCALAPPDATA%\Programs\PilotPatch`. The bundle contains the Python dependency wheels,
 the VSIX and the source build files. Set up a fresh environment and pairing on each laptop.
@@ -56,6 +56,7 @@ the agent before approving source sharing. Keep the chat dedicated to the task.
 | --- | --- |
 | `copilot.cmd --project 'C:\Work\Project' doctor --offline` | Python dependencies, executable Git, project access and Edge installation. |
 | **Open Edge setup** in VS Code | Opens Extensions and copies the folder path. The panel guides installation and pairing in the intended profile. |
+| **Check readiness** in VS Code | Checks the tab and visible chat controls without sending a message. The current Edge extension also reports an unsent draft or an active reply. |
 | `copilot.cmd --project 'C:\Work\Project' --copilot-surface work status` | Confirms the recognized account and chat controls on the work host without sending a prompt. |
 | **Test connection**, or `copilot.cmd --project 'C:\Work\Project' --copilot-surface work probe` | Sends a random marker without project files and verifies the complete reply on the selected chat. |
 | A repair task in an approved disposable repository | Confirms the agent can read files, request a correct patch, and return structured tool calls. Review and apply the draft and confirm a configured check exits zero. |

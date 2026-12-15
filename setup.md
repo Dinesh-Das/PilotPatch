@@ -16,7 +16,7 @@ $TargetProject = 'C:\Work\YourProject'
 $PilotPatchPython = Join-Path $PilotPatchRoot '.venv\Scripts\python.exe'
 $PilotPatchCli = Join-Path $PilotPatchRoot 'copilot.cmd'
 $PilotPatchState = Join-Path $env:LOCALAPPDATA 'PilotPatch'
-$PilotPatchVsix = Join-Path $PilotPatchRoot 'artifacts\pilotpatch-0.6.0.vsix'
+$PilotPatchVsix = Join-Path $PilotPatchRoot 'artifacts\pilotpatch-0.6.1.vsix'
 ```
 
 ## 2. Install the Python backend
@@ -50,7 +50,7 @@ online pip steps:
 ```powershell
 $PilotPatchWheels = Join-Path $PilotPatchRoot 'wheelhouse'
 & $PilotPatchPython -I -m pip install --no-index --find-links $PilotPatchWheels --only-binary=:all: -r (Join-Path $PilotPatchRoot 'requirements.txt')
-& $PilotPatchPython -I -m pip install --no-index --no-deps (Join-Path $PilotPatchRoot 'dist\pilotpatch-0.6.0-py3-none-any.whl')
+& $PilotPatchPython -I -m pip install --no-index --no-deps (Join-Path $PilotPatchRoot 'dist\pilotpatch-0.6.1-py3-none-any.whl')
 ```
 
 If you installed manually, use **Extensions → … → Install from VSIX…** in VS Code
@@ -84,7 +84,8 @@ your local configuration before testing. [Work account setup](docs/office-laptop
 
 ## 4. Verify sign-in and a real Copilot reply
 
-In VS Code, click **Test connection**. From the CLI:
+In VS Code, **Check readiness** checks Edge without sending a prompt. To verify a
+real reply, click **Test connection** or run the following command.
 
 ```powershell
 & $PilotPatchCli --project $TargetProject probe
@@ -93,13 +94,15 @@ In VS Code, click **Test connection**. From the CLI:
 The test sends a short random marker with no project files and checks the reply.
 If VS Code is waiting for Edge, open the PilotPatch toolbar popup to check for the
 local task. After a successful test, the popup shows **Copilot reply verified** with
-the time it passed. If the test fails, follow the terminal message.
+the time it passed. If the test fails, follow the message in the sidebar or CLI.
 **Check Microsoft sign-in** in the panel or `login` in the CLI diagnoses
 account controls. `status` checks chat readiness without submitting a prompt.
 
 ## 5. Chat in VS Code
 
-When connection testing succeeds, ask a question or request a change. Click **Send**
+After pairing and selecting your tab, you can skip testing and start a task.
+Select saved code and press **Ctrl+Alt+P** to attach it, or open PilotPatch and
+ask a question or request a change. Click **Send**
 or press **Ctrl+Enter**, then click **Share and send** if authorized. Read replies and
 review proposed edits and commands in the sidebar. The default **Review and apply**
 mode works through repository reads and drafts automatically. Expand files in the

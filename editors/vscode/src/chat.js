@@ -22,7 +22,8 @@ function startChat(invocation, request, onMessage, onClose) {
       child.stdin.write(`${JSON.stringify(value)}\n`, 'utf8');
     }
   };
-  write(request);
+  // Connection checks use the same cancellable pipe with no prompt or context.
+  if (request !== undefined) write(request);
   return {decide: write, stop: () => child.stdin.end()};
 }
 

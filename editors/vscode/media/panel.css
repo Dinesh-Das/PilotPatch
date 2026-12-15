@@ -45,6 +45,26 @@ svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; s
 .setup-steps { margin: 8px 0 12px; padding-inline-start: 20px; }
 .setup-steps li { margin: 0 0 8px; }
 .setup-steps button { display: block; margin: 6px 0 0; }
+#connection { padding: 5px 1px 10px; border-bottom: 1px solid var(--line); }
+#setup-title { font-size: 16px; }
+#connect-intro { margin-bottom: 12px; }
+#setup-actions, #returning, .check-actions, #last-check { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+#setup-actions, #returning, #direct-start, #last-check { font-size: 12px; }
+#setup-options summary { font-size: 12px; color: var(--link); margin-bottom: 8px; }
+#returning { margin-top: 8px; }
+#connection .check-actions { margin-top: 14px; gap: 6px; }
+.check-actions button { flex: 1 1 115px; font-size: 12px; padding: 5px; }
+#direct-start { margin: 8px 0 2px; }
+#connection + #last-check[hidden] + #starters { padding: 16px 0 0; }
+#connection + #last-check[hidden] + #starters h2 { font-size: 15px; letter-spacing: 0; }
+#connection + #last-check[hidden] + #starters button { padding-block: 6px; }
+#last-check { justify-content: space-between; color: var(--muted); }
+#last-check span::before { content: ''; display: inline-block; vertical-align: middle; margin-right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--vscode-testing-iconPassed, #89d79e); }
+#connection-steps { display: flex; list-style: none; padding: 0; gap: 5px; font-size: 12px; }
+#connection-steps li { flex: 1; border-top: 2px solid var(--line); color: var(--muted); padding-top: 5px; }
+#connection-steps .current { color: var(--link); border-color: currentColor; }
+#connection-steps .done { border-color: var(--vscode-testing-iconPassed, #89d79e); }
+#connection-steps .done::before { content: '✓ '; }
 .primary, .secondary { min-height: 32px; padding: 5px 10px; }
 .primary { width: 100%; font-weight: 650; color: var(--vscode-button-foreground, #fff); background: var(--vscode-button-background, #0078d4); }
 .primary:hover:enabled { background: var(--vscode-button-hoverBackground, #0068b8); }

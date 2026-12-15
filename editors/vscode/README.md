@@ -16,9 +16,25 @@ Open your project folder in VS Code, click **PilotPatch** in the activity bar,
 and choose **Open Edge setup** if the extension still needs installing. It opens
 Edge Extensions and copies the folder path. The panel also lets you copy the pairing
 file path. In the Edge extension,
-click **Use this tab**. Back in VS Code, click **Test connection**. When Copilot
-replies, ask a question or request a change and click **Send** or press **Ctrl+Enter**.
+click **Use this tab**. Back in VS Code, describe your task and press **Ctrl+Enter**.
+To start from selected lines in a saved file, press **Ctrl+Alt+P**.
 Click **Share and send** to confirm source sharing for that message.
+
+## Connection checks
+
+- **Check readiness** checks the selected tab, sign-in and message box without
+  sending a prompt or project files. On success the composer gets focus.
+- **Test connection** sends a random marker without project files and verifies
+  the full reply. The time in the sidebar records the last check or successful
+  turn. The local connection closes when each operation ends.
+- If VS Code waits for Edge, open the PilotPatch popup in the correct profile.
+  Confirm the site and account, then choose **Use this tab** or **Check connection**.
+  After an Edge restart, confirm the tab again. Under **Edge setup and pairing**,
+  copy the pairing file path if the popup asks for it.
+
+You can skip both checks. Sending a task checks the connection after consent.
+If the initial check fails, your prompt and attachments stay in the composer.
+Inspect Edge and local files before repeating a task that may already have started.
 
 If the panel cannot find the backend, rerun Windows setup. For a manually installed
 backend, choose **Select installed Python** and pick its `.venv\Scripts\python.exe`.

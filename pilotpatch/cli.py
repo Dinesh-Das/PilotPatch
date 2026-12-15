@@ -59,6 +59,7 @@ def parser() -> argparse.ArgumentParser:
         prog="copilot-agent", description="PilotPatch — Microsoft Copilot-only local coding agent"
     )
     result.add_argument("--version", action="version", version=f"PilotPatch {__version__}")
+    result.add_argument("--editor-events", action="store_true", help=argparse.SUPPRESS)
     # One parser permits options before or after a subcommand and supports a quoted
     # task directly: copilot-agent --project path "Implement a health endpoint".
     result.add_argument("--project", type=Path, default=Path.cwd())
@@ -240,19 +241,16 @@ async def _task(
                 state["copilot_surface"] = config.copilot_surface
                 store.save(state)
             provider = browser_provider(args.home, config)
-            if output is not ui:
-                output.event("Connecting to your selected Copilot chat in Edge…")
-            await provider.open()
-            status = await provider.status()
             if output is ui:
+                await provider.open()
+                status = await provider.status()
                 ui.event(f"Microsoft session: {status}")
-            if not status["chat_ready"]:
-                if status.get("state") == "wrong_copilot_surface":
-                    raise RuntimeError(f"Select a tab for {config.copilot_destination} in Edge.")
-                raise RuntimeError(
-                    "Copilot chat is not ready. In Edge, open the selected chat and check your "
-                    "Microsoft sign-in. Run Test connection before retrying."
-                )
+                if not status["chat_ready"]:
+                    raise ProviderError(_connection_hint(status, config))
+            else:
+                await _editor_ready(provider, config, output)
+                # The editor keeps the draft and attachments until preflight succeeds.
+                output.emit("session", id=state["id"], surface=config.copilot_surface)
             files = FileTools(
                 review_repo or repo,
                 session_dir,
@@ -347,7 +345,6 @@ async def _editor_chat(args, config, store) -> int:
             args.dry_run and config.permission_mode != "read-only"
         )
         store.save(state)
-        output.emit("session", id=state["id"], surface=config.copilot_surface)
         result = await _task(
             args,
             config,
@@ -370,6 +367,80 @@ async def _editor_chat(args, config, store) -> int:
         message = "Invalid editor chat request" if isinstance(exc, ValidationError) else str(exc)
         interruption("error", message)
         return 1
+
+
+def _connection_hint(status, config):
+    return {
+        "wrong_copilot_surface": (
+            f"Select a tab for {config.copilot_destination} in the PilotPatch Edge popup."
+        ),
+        "sign_in_required": "Sign in to Microsoft in the selected Edge tab, then check again.",
+        "manual_authentication_required": "Finish sign-in and return to Copilot in the same tab.",
+        "account_control_not_recognized": (
+            "Open the Copilot account menu in Edge to confirm sign-in, then check again."
+        ),
+        "service_error": "Copilot shows a service error. Check the page in Edge before retrying.",
+        "multiple_chat_inputs": "Open a Copilot chat with a single message box.",
+        "multiple_copilot_tabs": "Keep only the intended signed-in Copilot tab open.",
+    }.get(status.get("state"), "Open the selected chat and wait for the Copilot message box.")
+
+
+async def _editor_ready(provider, config, output):
+    def stage(name, message):
+        output.emit("connection", stage=name, surface=config.copilot_surface, message=message)
+
+    stage(
+        "edge",
+        "Waiting for Edge. Open the PilotPatch popup and click Use this tab or Check connection."
+        if config.browser_connection == "existing-edge"
+        else "Opening managed Edge…",
+    )
+    await provider.open()
+    stage("account", "Checking sign-in and the Copilot message box…")
+    status = await provider.status()
+    if not status["chat_ready"] or status.get("authenticated") is not True:
+        raise ProviderError(_connection_hint(status, config))
+    if status.get("has_draft"):
+        raise ProviderError("The selected tab has an unsent draft. Save or clear it in Edge first.")
+    if status.get("generating"):
+        raise ProviderError("Copilot is still responding. Wait for it to finish, then check again.")
+
+
+async def _verify_probe(provider):
+    from secrets import token_hex
+
+    token = f"PILOTPATCH_OK_{token_hex(8)}"
+    response = await provider.send(
+        f"Harmless connectivity test. Reply with this exact token and no other text:\n{token}"
+    )
+    if response.strip() not in (token, token + "."):
+        raise RuntimeError("Received a live response but it did not match the probe nonce")
+    return not isinstance(provider, CopilotExistingEdge) or await provider.record_probe_success()
+
+
+async def _editor_connection(command, args, config):
+    output = EditorConsole(dry_run=False)
+    output.watch_input()
+    provider = browser_provider(args.home, config)
+    try:
+        await _editor_ready(provider, config, output)
+        if command == "probe":
+            output.emit(
+                "connection",
+                stage="reply",
+                surface=config.copilot_surface,
+                message="Checking for a complete reply to the test message…",
+            )
+            await _verify_probe(provider)
+        output.emit("checked", verified=command == "probe", surface=config.copilot_surface)
+        return 0
+    except asyncio.CancelledError:
+        return 130
+    except (ProviderError, RuntimeError) as exc:
+        output.emit("error", message=str(exc))
+        return 1
+    finally:
+        await provider.close()
 
 
 async def _browser_command(command, args, config):
@@ -437,25 +508,13 @@ async def _browser_command(command, args, config):
             ui.event(json.dumps(status, indent=2))
             return 0 if status["chat_ready"] else 2
         elif command == "probe":
-            from secrets import token_hex
-
             ui.event(f"Edge connected. Testing {config.copilot_destination}.")
-            nonce = token_hex(8)
-            token = f"PILOTPATCH_OK_{nonce}"
-            response = await provider.send(
-                f"Harmless connectivity test. Reply with this exact token and no other text:\n"
-                f"{token}"
-            )
-            if response.strip() not in (token, token + "."):
-                raise RuntimeError("Received a live response but it did not match the probe nonce")
+            recorded = await _verify_probe(provider)
             ui.event(
                 "Live Copilot communication verified: submitted a nonce and retrieved "
                 "its complete response."
             )
-            if (
-                isinstance(provider, CopilotExistingEdge)
-                and not await provider.record_probe_success()
-            ):
+            if not recorded:
                 ui.event(
                     "The reply was verified here. If the Edge popup does not show it, "
                     "update and reload the PilotPatch Edge extension."
@@ -682,7 +741,7 @@ def _prepare_connection(home: Path):
         f"   {home / 'edge-pairing.json'}\n"
         "3. Open Copilot in this Edge profile and sign in. In the extension, click Use this tab.\n"
         "   Choose the intended tab if several are open.\n"
-        "4. Run probe (Test connection in VS Code) and keep the tab open.\n"
+        "4. Keep the tab open. Start a task or use Check readiness in VS Code.\n"
         "Keep the pairing file private.",
         markup=False,
         soft_wrap=True,
@@ -723,6 +782,10 @@ async def dispatch(args) -> int:
     if args.max_steps is not None:
         overrides["max_steps"] = args.max_steps
     config = Config.model_validate(overrides)
+    if args.editor_events:
+        if command not in {"status", "probe"} or args.arguments or args.share_code:
+            raise ValueError("Editor connection checks take no message or source approval")
+        return await _editor_connection(command, args, config)
     if command in {"login", "status", "probe"}:
         return await _browser_command(command, args, config)
     if command == "logout":

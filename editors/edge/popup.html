@@ -8,10 +8,11 @@
   <section id="pair-step" hidden>
     <label for="pair">Choose pairing file</label>
     <input id="pair" type="file" accept=".json,application/json" aria-describedby="pair-help">
-    <p id="pair-help">Copy the pairing file path from <strong>Set up Copilot</strong> in VS Code, then paste it into the file picker.</p>
+    <p id="pair-help">In VS Code, open PilotPatch and click <strong>Copy pairing file path</strong>. Paste it into the file picker.</p>
   </section>
   <section id="tab-step" hidden>
     <p id="tab-help"></p>
+    <p id="destination" hidden></p>
     <div id="choose" hidden>
       <label for="tabs">Copilot tab</label>
       <select id="tabs"></select>
@@ -21,6 +22,7 @@
       <a class="primary" href="https://copilot.com/chat" target="_blank" rel="noopener">Open personal Copilot</a>
     </div>
     <button id="connect" class="primary" type="button" hidden>Use this tab</button>
+    <a id="work-link" href="https://copilot.cloud.microsoft/" target="_blank" rel="noopener" hidden>Open work Copilot</a>
   </section>
   <p id="error" role="alert"></p>
   <button id="disconnect" type="button" hidden>Disconnect this profile</button>

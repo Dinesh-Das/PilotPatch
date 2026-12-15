@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1 — 2026-12-15
+
+- Check the selected tab and sign-in in the sidebar without sending a message.
+  Keep the full reply test optional and show its progress and errors in place.
+- Retain the prompt and attachments when the initial connection check fails.
+  Press **Ctrl+Alt+P** on saved, selected code to attach it and open chat.
+- Reconnect more quickly after tab selection and between nearby tasks. The Edge
+  popup shows the candidate site's hostname and offers a work-site link.
+
 ## 0.6.0 — 2026-12-15
 
 - Prepare coding requests from the editor menu or six slash shortcuts. Continue

@@ -170,6 +170,34 @@ async def test_additional_checks_require_a_full_draft(editor_panel):
 
 
 @pytest.mark.browser
+async def test_returning_user_checks_without_sending_and_starts_coding(editor_panel):
+    page, _ = editor_panel
+    await page.set_viewport_size({"width": 350, "height": 715})
+    await publish(page, setupFiles=True, workOnly=True, message="")
+    (ROOT / "artifacts").mkdir(exist_ok=True)
+    await page.screenshot(path=str(ROOT / "artifacts/pilotpatch-connect.png"))
+    await page.get_by_text("Edge setup and pairing", exact=True).click()
+    await page.get_by_role("button", name="Copy pairing file path").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == {"type": "copy-pairing"}
+    prompt = page.locator("#prompt")
+    await prompt.fill("Add validation")
+    await page.get_by_role("button", name="Check readiness").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == {"type": "status"}
+    await publish(page, busy=True, operation="status", stage="account", setupFiles=True)
+    assert await page.locator("#connection-steps .current").inner_text() == "Sign-in"
+    assert not await page.get_by_text("Reply", exact=True).is_visible()
+    await publish(page, ready=True, destination="work", checkedAt=1800000000000)
+    assert await page.get_by_text("Chat controls ready", exact=False).is_visible()
+    assert not await page.get_by_text("Reply verified", exact=False).is_visible()
+    assert await prompt.input_value() == "Add validation"
+    assert await prompt.evaluate("p => document.activeElement === p")
+    assert await page.get_by_role("button", name="Test connection", exact=True).is_visible()
+    assert not await page.evaluate("window.panelMessages.some(m=>m.type==='chat')")
+    await page.get_by_role("button", name="Check again").click()
+    assert await page.evaluate("window.panelMessages.at(-1)") == {"type": "status"}
+
+
+@pytest.mark.browser
 async def test_panel_empty_setup_then_keyboard_submission(editor_panel):
     page, _ = editor_panel
     assert not await page.get_by_role("button", name="Send", exact=True).is_visible()

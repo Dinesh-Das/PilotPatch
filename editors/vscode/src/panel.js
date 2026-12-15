@@ -41,20 +41,38 @@ function renderPanel(webview, extensionUri, Uri) {
     <p>VS Code is using a manually selected Python. Windows setup registered a different installation.</p>
     <button id="use-setup-python" class="secondary">Use Python from Windows setup</button>
   </section>
-  <section id="connection" class="setup" aria-labelledby="setup-title" hidden>
+  <section id="connection" aria-labelledby="setup-title" hidden>
     <h2 id="setup-title">Connect Copilot in Edge</h2>
-    <p id="connect-intro">Already paired in Edge? Test your connection below. For a first install, open Edge Extensions and load the PilotPatch folder.</p>
-    <button id="connect" class="primary">Open Edge setup</button>
+    <p id="connect-intro">Open Copilot in Edge, sign in and choose <strong>Use this tab</strong> in the PilotPatch popup.</p>
+    <details id="setup-options" open>
+      <summary>Edge setup and pairing</summary>
+      <div id="setup-actions">
+        <button id="connect" class="secondary">Open Edge setup</button>
+        <button id="work-settings" class="text-button">Work account settings</button>
+      </div>
+      <div id="returning" hidden>
+        <button id="quick-pair" class="text-button">Copy pairing file path</button>
+        <button id="quick-folder" class="text-button">Copy extension folder path</button>
+      </div>
+    </details>
     <ol class="setup-steps" id="edge-steps" hidden>
       <li>In your intended Edge profile, turn on <strong>Developer mode</strong> at <code>edge://extensions</code> and click <strong>Load unpacked</strong>. In the folder dialog, press <kbd>Ctrl+L</kbd>, paste the path, and press Enter. Click <strong>Select Folder</strong>. For an existing PilotPatch install, click <strong>Reload</strong> on its card.
         <button id="copy-extension" class="secondary">Copy extension folder path</button></li>
       <li>Open <strong>PilotPatch</strong> from Edge’s Extensions menu. If it asks for a pairing file, paste the file path in the picker. Open Copilot, sign in, and click <strong>Use this tab</strong> in PilotPatch.
         <button id="copy-pairing" class="secondary">Copy pairing file path</button></li>
     </ol>
-    <button id="probe" class="secondary">Test connection</button>
-    <p class="subtle">The test sends a short message with no project files. Managed Edge may block loading the extension.</p>
-    <button id="work-settings" class="text-button">Work account settings</button>
+    <ol id="connection-steps" hidden><li>Edge tab</li><li>Sign-in</li><li>Reply</li></ol>
+    <div class="check-actions">
+      <button id="check" class="primary">Check readiness</button>
+      <button id="probe" class="secondary">Test connection</button>
+    </div>
+    <p class="subtle">Readiness sends no message. Test connection sends a marker without project files.</p>
+    <p id="direct-start">Already paired? You can start coding right away.</p>
   </section>
+  <div id="last-check" hidden><span></span>
+    <button id="check-again" class="text-button">Check again</button>
+    <button id="verify-ready" class="text-button" title="Send a test marker without project files" hidden>Test connection</button>
+  </div>
   <section id="starters" hidden>
     <h2>What are we building?</h2>
     <button data-action="plan">${icon('M9 6h12M9 12h12M9 18h12M3 5l1 1 2-2M3 11l1 1 2-2M3 18h2')}Plan a change <kbd>/plan</kbd></button>
@@ -89,6 +107,7 @@ function renderPanel(webview, extensionUri, Uri) {
   </section>
   <footer id="tools" hidden><details><summary>Troubleshooting</summary><div class="tools">
     <button id="repair" class="text-button">Prepare Edge extension files</button>
+    <button id="setup-again" class="text-button" hidden>Open Edge setup</button>
     <button id="retest" class="text-button" hidden>Test Copilot connection</button>
     <button id="login" class="text-button">Check Microsoft sign-in</button>
     <button id="doctor" class="text-button">Check this laptop</button>

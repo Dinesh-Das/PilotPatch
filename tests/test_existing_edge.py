@@ -348,6 +348,19 @@ async def test_toolbar_popup_pairs_and_never_switches_tabs_on_its_own(connected_
         assert "Complete fixture answer" == await provider.send("Fixture probe")
         assert await provider.record_probe_success()
         await wait_for("document.querySelector('#status').textContent === 'Copilot reply verified'")
+        await evaluate("""(() => {
+          const tabs = document.querySelector('#tabs');
+          window.originalTab = tabs.value;
+          tabs.value = [...tabs.options].find(o => o.value && o.value !== tabs.value).value;
+          tabs.dispatchEvent(new Event('change'));
+        })()""")
+        await wait_for("document.querySelector('#status').textContent === 'Confirm tab change'")
+        await evaluate("""(() => {
+          const tabs = document.querySelector('#tabs');
+          tabs.value = window.originalTab;
+          tabs.dispatchEvent(new Event('change'));
+        })()""")
+        await wait_for("document.querySelector('#status').textContent === 'Copilot reply verified'")
         await provider.close()
         await wait_for(
             "chrome.storage.session.get('connectedSelection')"
@@ -415,9 +428,22 @@ async def test_send_control_can_appear_only_after_typing(connected_edge):
 
 
 @pytest.mark.browser
+async def test_follow_up_reconnects_without_reselecting_or_sending(connected_edge):
+    provider, page, _ = connected_edge
+    port = provider.bridge.port
+    await provider.close()
+    provider.bridge = Bridge(provider.home, port=port)
+    await asyncio.wait_for(provider.open(), timeout=8)
+    assert (await provider.status())["chat_ready"]
+    assert await page.evaluate("window.sentCount") == 0
+
+
+@pytest.mark.browser
 async def test_existing_draft_is_preserved_and_never_submitted(connected_edge):
     provider, page, _ = connected_edge
     await page.locator("textarea").fill("User's unsent draft")
+    status = await provider.status()
+    assert status["has_draft"] and "User's unsent draft" not in str(status)
     with pytest.raises(ProviderError):
         await provider.send("Task")
     assert await page.locator("textarea").input_value() == "User's unsent draft"

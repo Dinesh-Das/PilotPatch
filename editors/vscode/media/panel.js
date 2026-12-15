@@ -68,7 +68,7 @@
     element('counter').textContent = `${prompt.value.length.toLocaleString()} / 16,000`;
     const testing = state.busy && state.operation === 'probe';
     element('run').textContent = testing ? 'Connection test running…' : 'Send';
-    element('stop').textContent = testing ? 'Stop connection test' :
+    element('stop').textContent = testing ? 'Stop connection test' : state.operation === 'status' ? 'Stop check' :
       state.operation === 'chat' ? 'Stop message' : 'Stop';
     element('run').disabled = state.busy || !state.workspace || !state.configured ||
       !state.trusted || state.remote || !prompt.value.trim();
@@ -334,7 +334,7 @@
     const log = element('messages'), scroll = log.closest('main');
     element('conversation').hidden = !canRun || !chat.length;
     element('clear-chat').disabled = state.busy;
-    element('starters').hidden = !canRun || !state.verified || state.busy || chat.length > 0;
+    element('starters').hidden = !canRun || state.busy || chat.length > 0 || (state.prepared && !state.ready && !state.verified);
     for (const button of log.querySelectorAll('.follow-up')) {
       button.disabled = state.busy || Boolean(button.dataset.check && state.terminal);
     }
@@ -553,16 +553,62 @@
     'attach-active', 'attach-files', 'attach-terminal']) {
     element(id).addEventListener('click', () => send(id));
   }
-  element('connect').addEventListener('click', () => send('edge-setup'));
+  for (const id of ['connect', 'setup-again']) element(id).addEventListener('click', () => send('edge-setup'));
+  for (const id of ['check', 'check-again']) element(id).addEventListener('click', () => send('status'));
+  element('quick-pair').addEventListener('click', () => send('copy-pairing'));
+  element('quick-folder').addEventListener('click', () => send('copy-extension'));
   element('repair').addEventListener('click', () => send('connect'));
   element('retest').addEventListener('click', () => send('probe'));
+  element('verify-ready').addEventListener('click', () => send('probe'));
   element('settings').addEventListener('click', () => send('configure'));
   for (const id of ['work-settings', 'work-preference']) {
     element(id).addEventListener('click', () => send('work-settings'));
   }
+  function renderConnection(canRun) {
+    const ready = state.verified || state.ready;
+    const checking = ['probe', 'status'].includes(state.operation);
+    const hasFiles = state.prepared || state.setupFiles;
+    element('connection').hidden = !canRun || Boolean(ready) || state.operation === 'chat';
+    element('last-check').hidden = !canRun || !ready;
+    const time = state.checkedAt ? new Date(state.checkedAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
+    element('last-check').querySelector('span').textContent =
+      (state.verified ? 'Reply verified' : 'Chat controls ready') + (time ? ' · ' + time : '');
+    element('work-preference').hidden = !ready;
+    element('retest').hidden = !state.verified;
+    element('verify-ready').hidden = !ready || state.verified;
+    element('setup-again').hidden = !ready && !state.prepared;
+    element('setup-title').textContent = checking ? 'Checking Copilot' : state.prepared ?
+      'Finish setup in Edge' : hasFiles ? 'Use your Copilot tab' : 'Connect Copilot in Edge';
+    element('connect-intro').hidden = state.prepared;
+    element('edge-steps').hidden = !state.prepared;
+    const returning = Boolean(state.setupFiles && !state.prepared);
+    const options = element('setup-options');
+    if (options.dataset.returning !== String(returning)) {
+      options.dataset.returning = String(returning);
+      options.open = !returning;
+    }
+    options.querySelector('summary').hidden = !returning;
+    element('returning').hidden = !returning;
+    element('connect').hidden = state.prepared;
+    element('connect').className = hasFiles ? 'secondary' : 'primary';
+    element('direct-start').hidden = checking || state.prepared;
+    element('connection-steps').hidden = !checking;
+    const stage = ['edge', 'account', 'reply'].indexOf(state.stage);
+    for (const [index, step] of [...element('connection-steps').children].entries()) {
+      step.hidden = index === 2 && state.operation === 'status';
+      step.className = index === stage ? 'current' : index < stage ? 'done' : '';
+    }
+    for (const id of ['copy-extension', 'copy-pairing', 'quick-pair', 'quick-folder']) {
+      element(id).disabled = state.busy && !checking;
+    }
+    for (const id of ['check', 'check-again', 'verify-ready', 'setup-again', 'work-settings', 'work-preference']) {
+      element(id).disabled = state.busy;
+    }
+  }
   window.addEventListener('message', event => {
     if (event.data?.type !== 'state') return;
     const lastProject = state.project || draft?.project;
+    const wasChecking = ['status', 'probe'].includes(state.operation);
     state = event.data;
     if (lastProject && state.project !== lastProject) {
       prompt.value = '';
@@ -582,7 +628,7 @@
     if (!state.busy) submitted = undefined;
     element('workspace-name').textContent = state.workspace || 'No project open';
     element('workspace-name').title = state.project || '';
-    const surface = state.approval?.surface || lastTurn?.surface;
+    const surface = state.approval?.surface || state.destination || lastTurn?.surface;
     const badge = element('surface');
     badge.hidden = !surface && !state.workOnly;
     badge.textContent = state.approval?.surface === 'personal' ? 'Personal' :
@@ -596,13 +642,7 @@
     element('backend-setup').hidden = !allowed || !state.workspace || state.configured;
     element('backend-override').hidden = !canRun || !state.backendOverride;
     element('use-setup-python').disabled = state.busy;
-    element('connection').hidden = !canRun || state.verified;
-    element('work-preference').hidden = !state.verified;
-    element('retest').hidden = !state.verified;
-    element('connect-intro').hidden = state.prepared;
-    element('edge-steps').hidden = !state.prepared;
-    element('connect').hidden = state.prepared;
-    element('probe').className = state.prepared ? 'primary' : 'secondary';
+    renderConnection(canRun);
     element('task-form').hidden = !canRun;
     element('tools').hidden = !canRun;
     element('status').dataset.phase = state.phase;
@@ -618,7 +658,7 @@
     renderApproval(state.approval, canRun);
     renderAttachments();
     for (const id of ['connect', 'login', 'probe', 'doctor', 'workspace', 'settings',
-      'configure', 'mode', 'dry-run', 'repair', 'retest', 'open-folder', 'copy-extension', 'copy-pairing',
+      'configure', 'mode', 'dry-run', 'repair', 'retest', 'open-folder',
       'attach-active', 'attach-files', 'attach-terminal']) {
       element(id).disabled = state.busy;
     }
@@ -636,10 +676,12 @@
     element('activity-section').hidden = !list.childElementCount;
     if (canRun && !state.busy && state.preset && state.preset.id !== usedPreset) {
       usedPreset = state.preset.id;
-      useRecipe(state.preset.action);
+      if (state.preset.action === 'attachActive') prompt.focus();
+      else useRecipe(state.preset.action);
       api.postMessage({type: 'preset-used', id: usedPreset});
     }
     renderDraft();
+    if (canRun && wasChecking && !state.busy && state.ready) prompt.focus();
   });
   renderDraft();
   send('ready');

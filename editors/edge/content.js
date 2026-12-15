@@ -138,7 +138,14 @@
     }
     const p = command.payload, s = p?.selectors;
     if (!s || Object.values(s).some(value => typeof value !== "string" || value.length > 4096)) throw new Error("invalid_selectors");
-    if (command.action === "status") return status(s);
+    if (command.action === "status") {
+      const current = status(s);
+      if (current.chat_ready) {
+        current.has_draft = Boolean(composerText(find(s.composer)[0]).trim());
+        current.generating = Boolean(find(s.stop).length);
+      }
+      return current;
+    }
     if (!/^[a-f0-9]{24}$/.test(p.nonce)) throw new Error("invalid_nonce");
     if (command.action === "record_probe") return {recorded: continues(s, p.nonce)};
     if (command.action === "response") return response(s, p.nonce, p.max);

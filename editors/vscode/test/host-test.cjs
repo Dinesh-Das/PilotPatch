@@ -76,24 +76,26 @@ exports.run = async function () {
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes('pilotpatch.open'));
   assert.ok(commands.includes('pilotpatch.connect'));
+  assert.ok(commands.includes('pilotpatch.checkReady'));
   assert.ok(commands.includes('pilotpatch.attachActive'));
   assert.ok(commands.includes('pilotpatch.attachTerminal'));
   for (const action of ['explain', 'fix', 'refactor', 'tests']) {
     assert.ok(commands.includes(`pilotpatch.${action}`));
   }
   await vscode.commands.executeCommand('pilotpatch.open');
-  const exit = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {listener.dispose(); reject(new Error('Connect setup task did not finish'));}, 60000);
-    const listener = vscode.tasks.onDidEndTaskProcess(event => {
-      if (event.execution.task.definition.type === 'pilotpatch') {
-        clearTimeout(timer); listener.dispose(); resolve(event.exitCode);
-      }
-    });
-  });
   const live = process.env.PILOTPATCH_LIVE_EDITOR === '1';
   await api.controller.handle({type: live ? 'probe' : 'connect'});
-  assert.equal(await exit, 0, live ? 'Signed-in Copilot must reply to the probe' : 'Connect setup task must succeed');
+  await waitFor(() => !api.controller.state.busy, 'connection result', live ? 250000 : 60000);
+  assert.ok(live ? api.controller.state.verified : api.controller.state.prepared);
   assert.equal(api.controller.state.phase, 'finished');
+  if (!live) {
+    await vscode.commands.executeCommand('pilotpatch.checkReady');
+    await waitFor(() => api.controller.state.stage === 'edge', 'Edge waiting stage');
+    await api.controller.handle({type: 'stop'});
+    await waitFor(() => !api.controller.state.busy, 'readiness cancellation');
+    assert.equal(api.controller.state.phase, 'stopped');
+    assert.equal(api.controller.state.verified, false);
+  }
   await api.controller.openReviewDiff('e'.repeat(32), {id: 0, path: 'src/sample.py'},
     {before: 'value = 1\n', after: 'value = 2\n'});
   const diff = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
@@ -119,6 +121,7 @@ exports.run = async function () {
   if (live) await runLiveReview(api.controller, folder);
   const report = {editor: vscode.env.appName, version: vscode.version,
     activated: true, commandRegistered: true, connectExitCode: 0, verifiedReviewDiff: true,
+    readinessCancellation: !live,
     verifiedEditorSelection: true, verifiedSourceNavigation: true, verifiedTerminalCapture: true,
     liveTerminalAndReview: live,
     phase: api.controller.state.phase, workspace: api.controller.currentFolder().uri.fsPath};

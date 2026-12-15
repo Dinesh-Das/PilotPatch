@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('node:fs/promises');
-const {readFileSync} = require('node:fs');
+const {existsSync, readFileSync} = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -26,6 +26,8 @@ class Controller {
     this.vscode = vscode;
     this.notify = notify;
     this.home = home;
+    this.setupFiles = existsSync(path.join(home, 'edge-pairing.json')) &&
+      existsSync(path.join(home, 'edge-extension', 'manifest.json'));
     this.folder = undefined;
     this.active = undefined;
     this.chats = new Map();
@@ -40,14 +42,16 @@ class Controller {
       vscode.tasks.onDidEndTaskProcess(event => this.ended(event)),
       vscode.tasks.onDidEndTask(event => this.closed(event)),
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
-        if (this.active?.type === 'chat' && this.active.key !== this.currentFolder()?.uri.toString()) {
-          this.stopChat();
+        if (this.active?.transport && this.active.key !== this.currentFolder()?.uri.toString()) {
+          this.stopPipe();
         }
         this.publish();
       }),
       vscode.workspace.onDidChangeConfiguration(event => {
         if (event.affectsConfiguration('pilotpatch')) {
-          this.state.prepared = this.state.verified = false;
+          this.state.prepared = false;
+          this.resetConnection();
+          if (this.active?.transport && this.active.type !== 'chat') this.stopPipe();
           this.publish();
         }
       }),
@@ -74,6 +78,12 @@ class Controller {
     return this.vscode.workspace.getConfiguration('pilotpatch').inspect('requireWorkSurface')?.globalValue === true;
   }
 
+  resetConnection() {
+    this.state.verified = false;
+    this.state.ready = false;
+    this.state.checkedAt = this.state.destination = this.state.stage = undefined;
+  }
+
   currentFolder() {
     const folders = this.vscode.workspace.workspaceFolders || [];
     return folders.find(folder => folder.uri.toString() === this.folder) || folders[0];
@@ -85,7 +95,7 @@ class Controller {
     const configured = this.configuredPython();
     const registered = this.registeredPython();
     this.notify({...this.state, workspace: folder?.name || '', project: folder?.uri.fsPath || '',
-      operation: this.active?.type,
+      operation: this.active?.type, setupFiles: this.setupFiles,
       workOnly: this.workOnly(), preset: this.preset?.key === key ? this.preset : undefined,
       progress: this.active?.key === key ? this.active?.progress : undefined,
       chat: this.chats.get(key) || [], approval: this.active?.key === key ? this.active?.approval : undefined,
@@ -137,7 +147,8 @@ class Controller {
       if (!file || !file.isFile()) throw new Error('Run Windows setup to register a working backend.');
       await this.vscode.workspace.getConfiguration('pilotpatch').update(
         'pythonPath', undefined, this.vscode.ConfigurationTarget.Global);
-      this.state.prepared = this.state.verified = false;
+      this.state.prepared = false;
+      this.resetConnection();
       this.update('finished', 'Using the Python registered by Windows setup.', false);
     } catch (error) {
       this.update('error', error.message, false);
@@ -325,21 +336,22 @@ class Controller {
       if (request.type === 'use-setup-python') return await this.useSetupPython();
       if (request.type === 'workspace') return await this.chooseWorkspace();
       if (request.type === 'copy-extension' || request.type === 'copy-pairing') {
-        if (this.state.busy) throw new Error('Wait for the current task before changing Edge setup.');
-        if (!this.state.prepared) throw new Error('Set up Copilot first.');
+        if (this.state.busy && !['status', 'probe'].includes(this.active?.type)) {
+          throw new Error('Wait for the current task before changing Edge setup.');
+        }
+        if (!this.state.prepared && !this.setupFiles) throw new Error('Set up Copilot first.');
         const name = request.type === 'copy-extension' ? 'edge-extension' : 'edge-pairing.json';
         await this.vscode.env.clipboard.writeText(path.join(this.home, name));
-        this.update('finished', request.type === 'copy-extension' ?
+        this.update(this.state.busy ? 'running' : 'finished', request.type === 'copy-extension' ?
           'Folder path copied. Paste it in Edge’s Load unpacked picker.' :
           'Pairing file path copied. Paste it into the PilotPatch popup’s file picker.');
         return;
       }
       if (request.type === 'stop') {
-        if (this.active?.type === 'chat') return this.stopChat();
+        if (this.active?.transport) return this.stopPipe();
         if (this.active?.execution) {
           this.active.stopping = true;
-          this.update('stopping', this.active.type === 'probe' ? 'Stopping the connection test…' :
-            'Stopping. Review the terminal and saved session before resuming.');
+          this.update('stopping', 'Stopping. Review the terminal and saved session before resuming.');
           this.active.execution.terminate();
         }
         return;
@@ -361,7 +373,8 @@ class Controller {
     const starting = {
       connect: 'Preparing your Edge extension files…',
       'edge-setup': 'Preparing the extension folder and opening Edge setup…',
-      probe: 'Connection test running. Wait for the result or stop the test to run your task.',
+      status: 'Checking Edge without sending a message…',
+      probe: 'Starting the Copilot reply test…',
       doctor: 'Checking this laptop, project and Edge connection…',
       chat: 'Preparing your message…',
     };
@@ -375,11 +388,12 @@ class Controller {
       if (!(await fs.stat(python)).isFile()) {
         throw new Error('Backend Python is not a file. Rerun Windows setup or select installed Python.');
       }
-      if (request.type === 'chat') {
+      if (['chat', 'status', 'probe'].includes(request.type)) {
         if (this.currentFolder()?.uri.toString() !== folder.uri.toString()) {
           throw new Error('The selected project changed. Send again from the intended project.');
         }
-        this.beginChat(invocation, request, folder);
+        if (request.type === 'chat') this.beginChat(invocation, request, folder);
+        else this.beginCheck(invocation, request.type, folder);
         return;
       }
       const id = crypto.randomUUID();
@@ -399,6 +413,48 @@ class Controller {
       this.update('error', error.code === 'ENOENT' ?
         'Backend Python was not found. Rerun Windows setup or select installed Python.' : error.message, false);
     }
+  }
+
+  beginCheck(invocation, type, folder) {
+    this.resetConnection();
+    const active = {type, key: folder.uri.toString()};
+    this.active = active;
+    active.transport = this.launchChat(invocation, undefined, message => {
+      if (this.active !== active || active.stopping) return;
+      if (message.type === 'connection') this.connectionProgress(message);
+      if (message.type === 'checked' || message.type === 'error') active.outcome = message;
+    }, code => {
+      if (this.active !== active) return;
+      this.active = undefined;
+      this.state.stage = undefined;
+      const result = active.outcome;
+      if (active.stopping) {
+        this.update('stopped', type === 'probe' ? 'Test stopped. Check Edge before repeating the test.' :
+          'Readiness check stopped. Your draft is saved.', false);
+      } else if (code === 0 && result?.type === 'checked' && result.verified === (type === 'probe') &&
+          ['work', 'personal'].includes(result.surface) && (!this.workOnly() || result.surface === 'work')) {
+        this.markReady(result.surface, result.verified);
+        this.update('finished', result.verified ? 'Copilot replied. You can start coding.' :
+          'Chat controls ready. No message was sent.', false);
+      } else {
+        this.update('error', result?.type === 'error' ? result.message :
+          'Connection check did not finish. Check your backend version and configuration.', false);
+      }
+    });
+    this.update('running', this.state.message);
+  }
+
+  connectionProgress(message) {
+    this.state.stage = message.stage;
+    this.state.destination = message.surface;
+    this.update('running', message.message);
+  }
+
+  markReady(surface, verified) {
+    this.state.destination = surface;
+    this.state.ready = true;
+    this.state.verified = verified;
+    this.state.checkedAt = Date.now();
   }
 
   beginChat(invocation, request, folder) {
@@ -482,18 +538,20 @@ class Controller {
     this.update('running', 'Applying the selected changes…');
   }
 
-  stopChat() {
+  stopPipe() {
     const active = this.active;
     if (!active?.transport || active.stopping) return;
     active.stopping = true;
     active.approval = undefined;
     active.transport.stop();
-    this.update('stopping', 'Stopping the current message…');
+    this.update('stopping', active.type === 'chat' ? 'Stopping the current message…' : 'Stopping the connection check…');
   }
 
   chatMessage(active, message) {
     if (this.active !== active || (active.stopping && !['error', 'stopped'].includes(message.type))) return;
-    if (message.type === 'approval' && typeof message.id === 'string') {
+    if (message.type === 'connection') {
+      this.connectionProgress(message);
+    } else if (message.type === 'approval' && typeof message.id === 'string') {
       active.approval = message.source ? {...message, prompt: active.user} : message;
       active.openDiffs.clear();
       this.update('running', message.source ? 'Approve source sharing to send.' :
@@ -514,6 +572,7 @@ class Controller {
       this.state = {...this.state, error: message.message};
       this.publish();
     } else if (message.type === 'session' && !active.turn) {
+      this.state.stage = undefined;
       active.turn = {id: message.id, surface: message.surface, user: active.user, attachments: active.attachments,
         terminal: active.terminal, plan: active.plan, previews: []};
       this.attachments.delete(active.key);
@@ -553,12 +612,13 @@ class Controller {
         audit: result.audit, reviewFiles: result.review_files, partialFiles: result.partial_files});
       active.turn.locations = [...(result.files_changed || []).map(path => ({path, changed: true})),
         ...(result.files_inspected || [])];
-      this.state.verified = true;
+      this.markReady(active.turn.surface, true);
       this.update('finished', '', false);
       return;
     }
     const stopped = active.stopping || outcome?.type === 'stopped';
     const declined = outcome?.type === 'declined';
+    if (!declined && (this.state.stage || active.turn)) this.resetConnection();
     const message = stopped ? (active.turn ? 'Stopped. Review the selected Edge chat and local changes.' :
       'Stopped. Your message is still in the composer.') : outcome?.message ||
       (active.turn ? 'The backend closed before returning a reply. Review Edge and local changes.' :
@@ -586,25 +646,22 @@ class Controller {
       connect: 'Edge setup files are ready. Follow the steps in this panel.',
       'edge-setup': 'Next, click Load unpacked in Edge and paste the extension folder path.',
       login: 'Microsoft sign-in detected. Test the connection to verify a reply.',
-      probe: 'Copilot replied. You can start chatting below.',
       doctor: 'Laptop, project and Copilot chat checks passed. Test connection to verify a reply.',
     };
     const failure = {
       connect: 'Edge setup could not prepare its files. See the terminal for the failed step.',
       'edge-setup': 'Edge setup could not prepare its files. See the terminal for the failed step.',
-      probe: 'The test ended before a reply was verified. See the terminal for the reason.',
       doctor: 'A setup check failed. See the terminal for the result and next step.',
     };
-    const message = stopped ? (type === 'probe' ? 'Connection test stopped. Your task draft is ready.' :
-      'Stopped. Inspect the saved session before resuming.') :
+    const message = stopped ? 'Stopped. Inspect the saved session before resuming.' :
       succeeded ? (success[type] || 'Finished. See the terminal for results and any checks.') :
         failure[type] ||
         `Process ended${Number.isInteger(event.exitCode) ? ` with exit ${event.exitCode}` : ''}. Check the terminal for details.`;
     if (['connect', 'edge-setup'].includes(type) && succeeded) {
       this.state.prepared = true;
-      this.state.verified = false;
+      this.setupFiles = true;
+      this.resetConnection();
     }
-    if (type === 'probe') this.state.verified = succeeded;
     this.state.activity = [{label: this.active.label, project: this.active.project, phase,
       time: new Date().toISOString()}, ...this.state.activity].slice(0, 8);
     this.active = undefined;
@@ -614,7 +671,7 @@ class Controller {
     if (this.matches(event)) this.ended({...event, exitCode: undefined});
   }
   dispose() {
-    if (this.active?.type === 'chat') this.active.transport?.stop();
+    this.active?.transport?.stop();
     for (const item of this.disposables) item.dispose();
   }
 }

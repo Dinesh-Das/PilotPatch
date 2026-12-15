@@ -36,6 +36,14 @@ async function render() {
   $("tab-step").hidden = !pair;
   $("choose").hidden = eligible.length < 2;
   $("open").hidden = eligible.length > 0;
+  $("work-link").hidden = !eligible.length || eligible.some(tab => PilotPatchConnection.surface(tab.url) === "work");
+  const candidate = eligible.find(tab => String(tab.id) === $("tabs").value);
+  const switching = selected && candidate?.id !== selected.id;
+  $("destination").hidden = !candidate;
+  if (candidate) {
+    const site = PilotPatchConnection.surface(candidate.url) === "work" ? "Work" : "Personal";
+    $("destination").textContent = `${site} · ${new URL(candidate.url).hostname}`;
+  }
   $("connect").hidden = !eligible.length;
   $("disconnect").hidden = !pair;
   $("connect").disabled = busy || !$("tabs").value;
@@ -43,13 +51,16 @@ async function render() {
   $("disconnect").disabled = busy;
   const connected = selected && selection.connectedSelection === selection.selection;
   $("status").textContent = !pair ? "Waiting for pairing file" :
+    switching ? "Confirm tab change" :
     verified ? "Copilot reply verified" : connected ? "Edge linked to VS Code" :
       selected ? "Copilot tab selected" : eligible.length ? "Choose a Copilot tab" :
         "No Copilot chat open in this profile";
-  $("tab-help").textContent = verified ?
+  $("tab-help").textContent = switching ?
+    "The previous tab is still selected. Verify the account in Edge, then click Use this tab to switch." :
+    verified ?
     `Last successful test: ${checkTime.format(selection.verifiedProbe.at)}. Keep this tab open for PilotPatch.` :
-    connected ? "The local link is working. VS Code shows the result of the Copilot reply test." :
-      selected ? "Click Test connection in the PilotPatch panel in VS Code to verify a Copilot reply." :
+    connected ? "The local link is working. Follow progress in the PilotPatch sidebar." :
+      selected ? "Back in VS Code, start coding or click Test connection to verify a reply." :
       eligible.length === 1 ? `Use ${eligible[0].title || "the open Copilot tab"}, then return to VS Code.` :
         eligible.length ? "Choose the tab signed into the account you want to use." :
           "Open the Copilot website in this Edge profile and sign in.";

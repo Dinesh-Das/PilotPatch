@@ -134,6 +134,12 @@ class EditorConsole:
         except BaseException:
             stream.close()
             raise
+        self.watch_input(stream)
+        return request
+
+    def watch_input(self, stream=None):
+        if stream is None:
+            stream = os.fdopen(os.dup(sys.stdin.fileno()), "rb")
         loop = asyncio.get_running_loop()
         task = asyncio.current_task()
 
@@ -161,7 +167,6 @@ class EditorConsole:
                     pass  # EOF after the turn has already shut down.
 
         Thread(target=read_decisions, daemon=True).start()
-        return request
 
     def emit(self, kind: str, **payload):
         print(json.dumps(dict(type=kind, **redact_value(payload)), ensure_ascii=True), flush=True)

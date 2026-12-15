@@ -173,7 +173,7 @@ if (-not ($edgeCandidates | Where-Object { Test-Path -LiteralPath $_ })) {
 Write-Host "PilotPatch $version installed into $venvRoot"
 Write-Host "Backend Python is $venvPython"
 if ($InstallEditor) {
-    Write-Host 'After selecting the tab in Edge, open your project in VS Code and click PilotPatch, then Test connection.'
+    Write-Host 'Select the tab in Edge. In VS Code, open PilotPatch and start a task or click Check readiness.'
 } else {
     Write-Host 'For VS Code, rerun setup with -InstallEditor.'
     Write-Host "After selecting the tab in Edge, run & '$projectRoot\copilot.cmd' probe"

@@ -110,7 +110,7 @@ class FixtureCopilot:
     async def close(self):
         pass
     async def status(self):
-        return {'chat_ready': True}
+        return {'chat_ready': True, 'authenticated': True}
     async def send(self, text):
         if text.startswith('You are Microsoft Copilot'):
             envelope = json.loads(text.rsplit(chr(10), 1)[-1])
@@ -381,6 +381,47 @@ async def test_login_reports_sign_in_separately_from_chat_service_error(tmp_path
     assert any("service error" in message for message in messages)
     assert not any("communication verified" in message for message in messages)
     provider.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("command", "status", "error"),
+    [
+        ("status", {}, None),
+        ("probe", {}, None),
+        ("probe", {"has_draft": True}, "unsent draft"),
+        ("probe", {"generating": True}, "still responding"),
+        ("probe", {"chat_ready": False, "state": "wrong_copilot_surface"}, "for work"),
+        ("status", {"authenticated": False, "state": "sign_in_required"}, "Sign in"),
+    ],
+)
+async def test_editor_checks_report_the_exact_stage_without_sharing_context(
+    tmp_path, monkeypatch, command, status, error
+):
+    from pilotpatch import cli
+    from pilotpatch.config import Config
+
+    events = []
+    monkeypatch.setattr(cli.EditorConsole, "watch_input", lambda self: None)
+    monkeypatch.setattr(
+        cli.EditorConsole, "emit", lambda self, kind, **data: events.append((kind, data))
+    )
+    provider = SimpleNamespace(
+        open=AsyncMock(),
+        close=AsyncMock(),
+        status=AsyncMock(return_value={"authenticated": True, "chat_ready": True, **status}),
+        send=AsyncMock(side_effect=lambda text: text.splitlines()[-1]),
+    )
+    monkeypatch.setattr(cli, "browser_provider", lambda *_: provider)
+    args = SimpleNamespace(home=tmp_path)
+    code = await cli._editor_connection(command, args, Config(copilot_surface="work"))
+    provider.close.assert_awaited_once()
+    assert [event["stage"] for _, event in events[:2]] == ["edge", "account"]
+    assert provider.send.await_count == int(command == "probe" and not error)
+    if error:
+        assert code == 1 and events[-1][0] == "error" and error in events[-1][1]["message"]
+    else:
+        assert code == 0
+        assert events[-1] == ("checked", {"verified": command == "probe", "surface": "work"})
 
 
 async def test_status_returns_failure_when_signed_in_but_chat_has_error(tmp_path, monkeypatch):
