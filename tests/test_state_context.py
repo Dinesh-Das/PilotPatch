@@ -136,6 +136,78 @@ def test_state_reload_and_audit(tmp_path):
     assert json.loads(log)["event"] == "tool_started"
 
 
+def test_large_session_survives_reload_history_and_legacy_upgrade(tmp_path):
+    store = SessionStore(tmp_path)
+    state = store.create(tmp_path, "Large task")
+    state.update(
+        status="interrupted",
+        copilot_surface="work",
+        steps=220,
+        pending=dict(id="next", tool="run_command", fingerprint="pending"),
+        changes=["app.py"],
+        checks=[dict(exit_code=1)],
+    )
+    result = dict(tool="run_command", success=True, result=dict(output="λ" * 47000))
+    state["receipts"] = {str(i): dict(fingerprint=str(i), result=result) for i in range(220)}
+    path = store.directory(state["id"]) / "state.json"
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    assert path.stat().st_size > 20_000_000
+    legacy = store.load(state["id"])
+    store.save(legacy)
+    assert path.stat().st_size <= 20_000_000
+    assert store.history()[0]["id"] == state["id"]
+    saved = store.load(state["id"])
+    for key in ("pending", "copilot_surface", "changes", "checks", "steps"):
+        assert saved[key] == state[key]
+    assert len(saved["receipts"]) == 220
+    for key, receipt in saved["receipts"].items():
+        assert receipt["fingerprint"] == key
+        assert store.result(saved, receipt) == result
+
+
+def test_state_size_guard_keeps_previous_snapshot_and_recent_messages(tmp_path, monkeypatch):
+    monkeypatch.setattr("pilotpatch.agent.state.STATE_LIMIT", 20_000)
+    store = SessionStore(tmp_path)
+    state = store.create(tmp_path, "Task")
+    state["messages"] = [dict(role="user", content="λ" * 4000) for _ in range(30)]
+    state["messages"].append(dict(role="tool", content="most recent"))
+    store.save(state)
+    before = store.load(state["id"])
+    assert before["messages"][-1]["content"] == "most recent"
+    state["task"] = "x" * 30_000
+    with pytest.raises(ValueError, match="too large"):
+        store.save(state)
+    assert store.load(state["id"]) == before
+
+
+def test_interrupted_archive_preserves_pending_action(tmp_path, monkeypatch):
+    from pilotpatch.agent import state as storage
+
+    monkeypatch.setattr(storage, "STATE_LIMIT", 20_000)
+    store = SessionStore(tmp_path)
+    state = store.create(tmp_path, "Task")
+    pending = dict(id="cmd", tool="run_command", fingerprint="action")
+    state["pending"] = pending
+    store.save(state)
+    state["pending"] = None
+    state["receipts"]["cmd"] = dict(fingerprint="action", result=dict(output="x" * 15_000))
+    state["messages"] = [dict(role="tool", content="x" * 15_000)]
+    write = storage.atomic_bytes
+
+    def interrupt(path, data):
+        if path.name == "state.json":
+            raise OSError("interrupted")
+        write(path, data)
+
+    monkeypatch.setattr(storage, "atomic_bytes", interrupt)
+    with pytest.raises(OSError, match="interrupted"):
+        store.save(state)
+    assert store.load(state["id"])["pending"] == pending
+    assert "result" in state["receipts"]["cmd"]
+    with pytest.raises(ValueError, match="reference"):
+        store.result(state, dict(result_sha256="../outside"))
+
+
 @pytest.mark.parametrize("session_id", ["../x", "", "f" * 31, "F" * 32])
 def test_session_path_confinement(tmp_path, session_id):
     with pytest.raises(ValueError):

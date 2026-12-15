@@ -3,15 +3,19 @@
 import asyncio
 import itertools
 import json
+import sys
 from pathlib import Path
 
 import pytest
 from playwright.async_api import async_playwright
 
+from pilotpatch import cli
+from pilotpatch.agent.state import SessionStore
 from pilotpatch.browser.bridge import Bridge, pairing
 from pilotpatch.config import Config
 from pilotpatch.providers.base import ProviderError
 from pilotpatch.providers.existing_edge import CopilotExistingEdge
+from pilotpatch.ui.editor import ChatRequest, EditorConsole
 
 EXTENSION = Path(__file__).resolve().parents[1] / "editors" / "edge"
 
@@ -158,6 +162,79 @@ async def test_work_surface_requires_the_work_tab_and_uses_its_visible_chat(conn
     await page.goto("https://copilot.cloud.microsoft/")
     assert (await provider.status())["environment"] == "copilot.cloud.microsoft"
     assert await provider.send("Office fixture request") == "Complete modern reply 1."
+
+
+@pytest.mark.browser
+async def test_work_editor_reconnects_reviews_and_checks_repair_offline(
+    connected_edge, tmp_path, monkeypatch
+):
+    provider, page, _ = connected_edge
+    project = tmp_path / "project"
+    project.mkdir()
+    target = project / "feature.py"
+    target.write_text("answer = 1\n")
+    config = provider.config
+    config.copilot_surface = "work"
+    config.test_commands = {
+        "unit": [sys.executable, "-c", "import feature; assert feature.answer == 2"]
+    }
+    replies = [
+        dict(type="tool_call", id="read", tool="read_file", arguments=dict(path="feature.py")),
+        dict(
+            type="tool_call",
+            id="fix",
+            tool="replace_in_file",
+            arguments=dict(path="feature.py", old_text="answer = 1", new_text="answer = 2"),
+        ),
+        dict(type="tool_call", id="test", tool="run_tests", arguments=dict(name="unit")),
+        dict(
+            type="final",
+            summary="Review the fix",
+            files_changed=[],
+            tests="Queued",
+            remaining_issues=[],
+        ),
+    ]
+    html = MODERN_FIXTURE.replace(
+        "'Complete modern reply ' + count + '.'", "window.replies[count - 1]"
+    )
+    await page.route(
+        "https://copilot.cloud.microsoft/**",
+        lambda route: route.fulfill(body=html, content_type="text/html"),
+    )
+    await page.goto("https://copilot.cloud.microsoft/")
+    await page.evaluate("items => {window.replies = items}", [json.dumps(r) for r in replies])
+    assert (await provider.status())["chat_ready"]
+    provider.bridge.port_override = provider.bridge.port
+    await provider.close()
+
+    events = []
+
+    def record(console, kind, **event):
+        events.append((kind, event))
+        if kind == "approval":
+            assert target.read_text() == "answer = 1\n"
+            if event["source"]:
+                assert event["surface"] == "work"
+            else:
+                assert event["review"] and "+answer = 2" in event["diff"]
+            console.decisions.put(dict(id=event["id"], approved=True))
+
+    monkeypatch.setattr(cli, "browser_provider", lambda home, config: provider)
+    monkeypatch.setattr(
+        EditorConsole, "start", lambda self: ChatRequest(prompt="Fix feature.py", conversation=[])
+    )
+    monkeypatch.setattr(EditorConsole, "emit", record)
+    args = cli.parser().parse_args(["--project", str(project), "editor-chat"])
+    args.home = provider.home
+    code = await cli._editor_chat(args, config, SessionStore(provider.home))
+    assert code == 0, events[-1]
+    assert [data["source"] for kind, data in events if kind == "approval"] == [True, False]
+    report = events[-1][1]["result"]
+    assert report["review_status"] == "applied"
+    assert report["checks"][0]["exit_code"] == 0
+    assert target.read_text() == "answer = 2\n"
+    assert await page.evaluate("window.sentCount") == len(replies)
 
 
 @pytest.mark.browser

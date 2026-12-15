@@ -819,8 +819,8 @@ async def dispatch(args) -> int:
     elif command == "diff":
         if args.arguments:
             state = store.load(args.arguments[0])
-            for receipt in state["receipts"].values():
-                result = receipt["result"].get("result", {})
+            for receipt in store.results(state):
+                result = receipt.get("result", {})
                 if result.get("diff"):
                     ui.preview(result["diff"])
         else:

@@ -44,8 +44,7 @@ class AgentLoop:
     def _inspected_files(self) -> list[dict]:
         files = {}
         changed = set(self.state["changes"])
-        for receipt in self.state["receipts"].values():
-            result = receipt["result"]
+        for result in self.store.results(self.state):
             if not result["success"]:
                 continue
             data = result["result"]
@@ -151,6 +150,11 @@ class AgentLoop:
         state = self.state
         if state["status"] == "completed":
             return state["final"]
+        if resume:
+            # Verify archived evidence before clearing pending state or sending a new turn.
+            for receipt in state["receipts"].values():
+                if "result_sha256" in receipt:
+                    self.store.result(state, receipt)
         if state["pending"]:
             if not resolve_pending:
                 raise AgentStopped(
@@ -254,7 +258,9 @@ class AgentLoop:
                         "behalf. Request a tool with one tool_call JSON object, without prose."
                     )
                     if state["receipts"]:
-                        recent = next(reversed(state["receipts"].values()))["result"]
+                        recent = self.store.result(
+                            state, next(reversed(state["receipts"].values()))
+                        )
                         prompt = self.context.result(recent, reminder=reminder)
                     else:
                         prompt = self.context.initial(
@@ -295,10 +301,10 @@ class AgentLoop:
                             )
                         return self.finish(action, audit=audit.coverage())
                     edited = any(
-                        r["result"].get("result", {}).get(flag)
-                        for r in state["receipts"].values()
+                        result.get("result", {}).get(flag)
+                        for result in self.store.results(state)
+                        if result["tool"] in MUTATIONS
                         for flag in ("applied", "staged", "dry_run")
-                        if r["result"]["tool"] in MUTATIONS
                     )
                     if (
                         editing
@@ -319,7 +325,9 @@ class AgentLoop:
                             "If a tool was denied, respect that decision."
                         )
                         if state["receipts"]:
-                            recent = next(reversed(state["receipts"].values()))["result"]
+                            recent = self.store.result(
+                                state, next(reversed(state["receipts"].values()))
+                            )
                             prompt = self.context.result(recent, reminder=reminder)
                         else:
                             prompt = self.context.initial(
@@ -343,7 +351,7 @@ class AgentLoop:
                     if prior["fingerprint"] != key:
                         raise AgentStopped("Tool-call ID reused with different arguments")
                     counts[key] += 1
-                    result = prior["result"]
+                    result = self.store.result(state, prior)
                     self.event(
                         f"[{state['steps']}] Replaying receipt for {action.tool} ({action.id})"
                     )

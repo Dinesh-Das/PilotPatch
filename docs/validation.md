@@ -1,5 +1,34 @@
 # Validation report
 
+## PilotPatch 0.6.2 offline validation
+
+**254 Python tests passed, 5 skipped.** Four live account tests were disabled
+and one Windows symlink test required additional OS privileges. All 28 JavaScript
+tests passed, along with Ruff lint and formatting checks.
+
+The Windows x64 CPython 3.12.14 runtime lock passed `pip check` and
+`pip-audit --no-deps --disable-pip -r requirements.txt` with filelock 4.6.1.
+The Office build collected runtime wheels for CPython 3.11, 3.12 and 3.13.
+Runtime tests here used 3.12.
+
+- A legacy snapshot over 20 MB reloaded and compacted. A separate packaged CLI
+  check recovered 220 distinct proposals in order. Tests cover pending writes,
+  repeat tool IDs, altered results and preservation of the previous snapshot
+  when a save fails.
+- The real Edge extension in isolated Chromium reconnected to a local work-site
+  fixture. The editor backend requested source consent, read a disposable file,
+  staged an edit, waited for review and ran a configured Python check after
+  approval. The replies were scripted in the test page.
+- Windows PowerShell installed the verified Office ZIP in a clean directory
+  with isolated application data. The installed backend registered with the
+  editor and passed `doctor --offline` with the work destination selected.
+  VS Code 1.150.0 loaded the packaged extension and exercised setup, readiness
+  cancellation, diff review, selection, source navigation and terminal capture.
+
+Live Microsoft authentication, real Copilot replies, model-directed edits and
+managed-device policy acceptance remain open. See the [office checks](office-laptop.md#check-the-actual-laptop)
+and the [authorized live test procedure](../setup.md#10-development-tests-and-packages).
+
 ## Codebase audit and optimization
 
 **226 Python tests passed, 5 skipped.** Nineteen JavaScript tests, Ruff, package

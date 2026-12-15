@@ -280,6 +280,38 @@ async def test_duplicate_id_with_different_payload_rejected(tmp_path):
         await loop.run()
 
 
+@pytest.mark.parametrize("damage", [False, True])
+async def test_resume_archived_receipt_never_reexecutes_tool(tmp_path, monkeypatch, damage):
+    monkeypatch.setattr("pilotpatch.agent.state.STATE_LIMIT", 40_000)
+    action = call("first", "run_tests", name="unit")
+    loop = make_loop(
+        tmp_path,
+        [action, asyncio.CancelledError()],
+        test_commands={"unit": [sys.executable, "-c", "print('x' * 15000)"]},
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await loop.run()
+    saved = loop.store.load(loop.state["id"])
+    digest = saved["receipts"]["first"]["result_sha256"]
+    loop.state = saved
+    loop.provider = FakeCopilot([action, final()])
+
+    async def unexpected(_):
+        pytest.fail("A recorded action must not run again")
+
+    loop.registry.execute = unexpected
+    if damage:
+        path = loop.store.directory(saved["id"]) / f"result-{digest}.json"
+        path.write_bytes(b"{}")
+        with pytest.raises(ValueError, match="integrity"):
+            await loop.run(resume=True)
+        assert loop.provider.prompts == []
+    else:
+        report = await loop.run(resume=True)
+        assert len(report["checks"]) == 1
+        assert "x" * 15000 in loop.provider.prompts[-1]
+
+
 async def test_loop_detection_with_new_ids(tmp_path):
     loop = make_loop(tmp_path, [call(str(n), "list_directory") for n in range(4)])
     with pytest.raises(AgentStopped, match="Repeated"):

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.2 — 2026-12-15
+
+- Keep long tasks visible in history and recoverable after interruption. Large
+  tool results move to separate files in the same private session directory.
+  Resume verifies them before sending a new turn.
+- Update the Windows dependency bundle and minimum supported filelock to 4.6.1.
+- Exercise work-site reconnection, source approval, draft review and a real
+  local check together in an offline browser test.
+
 ## 0.6.1 — 2026-12-15
 
 - Check the selected tab and sign-in in the sidebar without sending a message.

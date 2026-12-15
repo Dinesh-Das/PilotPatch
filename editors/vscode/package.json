@@ -2,7 +2,7 @@
   "name": "pilotpatch",
   "displayName": "PilotPatch",
   "description": "Plan, write and test code with Microsoft Copilot Web. Review individual changes before applying them.",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "publisher": "pilotpatch-local",
   "license": "MIT",
   "repository": {"type": "git", "url": "https://github.com/Dinesh-Das/PilotPatch.git", "directory": "editors/vscode"},

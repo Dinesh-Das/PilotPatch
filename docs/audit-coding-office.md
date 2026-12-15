@@ -12,7 +12,7 @@
 | P1 | A read-only audit could report complete coverage when Copilot skipped a batch. On the last turn, the loop could also discard the result of a read that Copilot explicitly requested. | Mark multi-batch coverage partial when Copilot did not review a batch, and deliver the read result on the remaining turn. |
 | P2 | Directory listing consumed the global scan budget before reaching the requested folder. Search and initial context could present a capped inventory without telling Copilot. | Scope listing to the requested subtree, preserve inherited ignores, and propagate scan limits and skipped search files. Draft additions and deletions are visible to the same tools. |
 | P2 | A byte-identical edit could trigger an approval, write a backup, and count as a successful change. | Return an unchanged receipt before preview, approval, staging, or writing. |
-| P2 | Session loading rejects files over 20 MB, while saving has no matching size bound. High step and context limits can create a session that cannot resume. | Open. A bounded journal or state compaction needs to retain action fingerprints and pending-action recovery data. |
+| P2 | Large sessions could be saved but could not be reloaded above 20 MB. | Fixed in 0.6.2. Snapshots are bounded and large receipts are stored separately. See [session recovery and limits](security.md). |
 
 Audit coverage measures source offered to Copilot and whether it returned a usable batch reply.
 It cannot measure whether Copilot understood each file. Whole-repo Git diff reports filtered

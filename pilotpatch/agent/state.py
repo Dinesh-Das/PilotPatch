@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import shutil
@@ -9,7 +10,26 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from pilotpatch.security.storage import atomic_json
+from pilotpatch.security.storage import atomic_bytes
+
+STATE_LIMIT = 20_000_000
+# Older releases wrote unbounded snapshots. Allow bounded recovery on the next save.
+LEGACY_LIMIT = 64_000_000
+
+
+def _encode(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _read(path: Path, limit: int) -> bytes:
+    size = path.stat().st_size
+    if path.is_symlink() or size > limit:
+        raise ValueError("Unsafe or oversized session file")
+    with path.open("rb") as stream:
+        data = stream.read(size + 1)
+    if len(data) != size:
+        raise ValueError("Session file changed while reading")
+    return data
 
 
 class SessionStore:
@@ -59,17 +79,68 @@ class SessionStore:
 
     def save(self, state: dict):
         state["updated_at"] = datetime.now(UTC).isoformat()
-        atomic_json(self.directory(state["id"]) / "state.json", state)
+        directory = self.directory(state["id"])
+        data = _encode(state)
+        if len(data) <= STATE_LIMIT:
+            atomic_bytes(directory / "state.json", data)
+            return
+        # Keep the previous snapshot valid until all referenced results are durable.
+        # Version 1 readers must reject snapshots with external receipts.
+        snapshot = dict(state, version=2, messages=[], receipts={})
+        remaining = STATE_LIMIT // 4
+        for message in reversed(state["messages"][-6:]):
+            remaining -= len(_encode(message)) + 1
+            if remaining < 0:
+                break
+            snapshot["messages"].insert(0, message)
+        for key, receipt in state["receipts"].items():
+            snapshot["receipts"][key] = self._archive(directory, receipt)
+        data = _encode(snapshot)
+        if len(data) > STATE_LIMIT:
+            raise ValueError("Session metadata is too large. Previous snapshot preserved.")
+        atomic_bytes(directory / "state.json", data)
+        state.update(snapshot)
+
+    @staticmethod
+    def _archive(directory: Path, receipt: dict) -> dict:
+        if "result" not in receipt:
+            return receipt
+        payload = _encode(receipt["result"])
+        if len(payload) <= 8192:
+            return receipt
+        if len(payload) > STATE_LIMIT:
+            raise ValueError("Single tool result is too large to save")
+        digest = hashlib.sha256(payload).hexdigest()
+        path = directory / f"result-{digest}.json"
+        if not path.exists() or _read(path, STATE_LIMIT) != payload:
+            atomic_bytes(path, payload)
+        return dict(fingerprint=receipt["fingerprint"], result_sha256=digest)
+
+    def result(self, state: dict, receipt: dict) -> dict:
+        if "result" in receipt:
+            return receipt["result"]
+        digest = receipt.get("result_sha256")
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("Invalid session receipt reference")
+        path = self.directory(state["id"]) / f"result-{digest}.json"
+        data = _read(path, STATE_LIMIT)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("Stored tool result failed its integrity check")
+        return json.loads(data)
+
+    def results(self, state: dict):
+        for receipt in state["receipts"].values():
+            yield self.result(state, receipt)
 
     def load(self, session_id: str) -> dict:
         path = self.directory(session_id) / "state.json"
-        if path.stat().st_size > 20000000:
-            raise ValueError("Session state is too large")
-        state = json.loads(path.read_text(encoding="utf-8"))
+        data = _read(path, LEGACY_LIMIT)
+        state = json.loads(data)
         if (
             not isinstance(state, dict)
             or state.get("id") != session_id
-            or state.get("version") != 1
+            or state.get("version") not in (1, 2)
+            or (state["version"] == 2 and len(data) > STATE_LIMIT)
         ):
             raise ValueError("Unsupported or mismatched session state")
         return state

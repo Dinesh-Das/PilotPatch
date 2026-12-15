@@ -16,7 +16,7 @@ $TargetProject = 'C:\Work\YourProject'
 $PilotPatchPython = Join-Path $PilotPatchRoot '.venv\Scripts\python.exe'
 $PilotPatchCli = Join-Path $PilotPatchRoot 'copilot.cmd'
 $PilotPatchState = Join-Path $env:LOCALAPPDATA 'PilotPatch'
-$PilotPatchVsix = Join-Path $PilotPatchRoot 'artifacts\pilotpatch-0.6.1.vsix'
+$PilotPatchVsix = Join-Path $PilotPatchRoot 'artifacts\pilotpatch-0.6.2.vsix'
 ```
 
 ## 2. Install the Python backend
@@ -50,7 +50,7 @@ online pip steps:
 ```powershell
 $PilotPatchWheels = Join-Path $PilotPatchRoot 'wheelhouse'
 & $PilotPatchPython -I -m pip install --no-index --find-links $PilotPatchWheels --only-binary=:all: -r (Join-Path $PilotPatchRoot 'requirements.txt')
-& $PilotPatchPython -I -m pip install --no-index --no-deps (Join-Path $PilotPatchRoot 'dist\pilotpatch-0.6.1-py3-none-any.whl')
+& $PilotPatchPython -I -m pip install --no-index --no-deps (Join-Path $PilotPatchRoot 'dist\pilotpatch-0.6.2-py3-none-any.whl')
 ```
 
 If you installed manually, use **Extensions → … → Install from VSIX…** in VS Code
@@ -228,6 +228,11 @@ When using a custom `--home`, pair its printed file and pass the same `--home` o
 every subsequent command. The VS Code panel uses the default home.
 
 ## 8. History, recovery and disconnecting
+
+Keep the entire session folder together, including any `result-*.json` files.
+Compacted sessions require PilotPatch 0.6.2 or newer. If a result is missing
+or fails verification, restore the complete folder from a trusted backup and
+review the actual project before resuming. See [recovery limits](docs/security.md).
 
 List saved sessions and inspect the current Git diff:
 

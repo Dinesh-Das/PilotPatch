@@ -57,8 +57,8 @@ State defaults to `%LOCALAPPDATA%\PilotPatch`. The directory receives user-only
 inheritable Windows ACLs (mode 0700 on Unix). Edge's browser storage holds credentials;
 PilotPatch never reads or exports passwords/cookies. The OS user and local administrator
 remain trusted. Do not sync this directory or place it inside a target repository.
-The state JSON contains task text, redacted recent context, tool receipts and proposed
-diffs; `.bak` files hold original source, including any original sensitive material.
+Session files contain task text, redacted recent context, tool receipts and proposed
+diffs. The `.bak` files hold original source, including any original sensitive material.
 Protect backups as confidential source. Audit JSONL stores event metadata only.
 No telemetry is implemented. Completed session retention defaults to 30 days and is
 enforced on subsequent history/run/diff/resume commands. Active/interrupted tasks are
@@ -66,7 +66,16 @@ retained to allow recovery. In existing-edge mode, Microsoft sign-in remains in 
 user's Edge profile; `logout` deletes PilotPatch pairing only. In explicit managed-edge
 mode, `logout` can remove only the dedicated profile with its ownership marker.
 
-For recovery: `history`, then `diff SESSION_ID`, inspect `audit.jsonl` and current files.
+Keep the whole session directory together. If a snapshot exceeds 20 MB, PilotPatch
+keeps up to six recent messages within 5 MB and moves large tool results to
+`result-<sha256>.json` files before atomically replacing `state.json`. Fingerprints,
+pending actions, checks and changed paths stay in the snapshot. Missing or altered
+results stop resume before another turn. A single result or compacted snapshot
+over 20 MB stops the save and leaves the last durable snapshot intact. Older
+version 1 snapshots up to 64 MB can be read and compacted on their next save.
+Version 2 snapshots require PilotPatch 0.6.2 or later.
+
+For recovery, run `history`, then `diff SESSION_ID` and inspect `audit.jsonl` and current files.
 Backups are under `sessions/SESSION_ID/backups/RECORD/original.bak`; the adjacent
 manifest records before/after SHA256 and the relative path. Restore manually after
 review; never copy an original over later user edits without comparing it. A newly

@@ -83,4 +83,4 @@ async def test_live_read_edit_and_test_failure_repair(live_provider, tmp_path):
     assert len(report["checks"]) >= 2
     assert report["checks"][0]["exit_code"] != 0
     assert report["checks"][-1]["exit_code"] == 0
-    assert any(r["result"]["tool"] == "read_file" for r in state["receipts"].values())
+    assert any(r["tool"] == "read_file" for r in store.results(state))
